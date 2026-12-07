@@ -8,6 +8,9 @@
 //!  pools           the ground's patches (compute), upscaling (async compute)
 //! ```
 //!
+//! On macOS, the render world's schedules also run on the main thread
+//! because Metal window surfaces access AppKit's `NSView`.
+//!
 //! Bevy's multithreaded executor wakes pool threads for each system. The
 //! frame's systems are many and short, so the waking costs more than the
 //! spread gains: on two cores a late game's frame takes half the time
@@ -55,8 +58,8 @@ fn one() -> TaskPoolThreadAssignmentPolicy {
     }
 }
 
-/// `plugins` with [`POOL`]'s pools and without the render thread under
-/// [`UNPIPELINED`].
+/// `plugins` with [`POOL`]'s pools. Rendering stays on the main thread on
+/// macOS or when [`UNPIPELINED`] is set.
 pub fn plugins(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
     let pooled = match std::env::var(POOL)
         .ok()
@@ -81,7 +84,7 @@ pub fn plugins(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
         None => plugins,
     };
 
-    if std::env::var_os(UNPIPELINED).is_some() {
+    if cfg!(target_os = "macos") || std::env::var_os(UNPIPELINED).is_some() {
         pooled.disable::<PipelinedRenderingPlugin>()
     } else {
         pooled
