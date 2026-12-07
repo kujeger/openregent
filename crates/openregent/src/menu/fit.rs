@@ -358,11 +358,13 @@ fn shifted(at: usize, by: f32, len: usize) -> usize {
     (at as f32 + by).clamp(0.0, (len - 1) as f32) as usize
 }
 
-/// Which way the frame's edges push the map, a cursor at `p` within
-/// `margin` of them: +1 from the top or left (the map moves down or
-/// right), −1 from the bottom or right, 0 inside or outside the frame.
+/// Which way the window's edges push the map, at the page's `scale`:
+/// +1 from the top or left (the map moves down or right), −1 from the
+/// bottom or right, 0 away from the edges or outside the window.
 #[must_use]
-pub fn push(p: Pos2, frame: Rect, margin: f32) -> Vec2 {
+pub fn push(p: Pos2, window: Rect, scale: f32) -> Vec2 {
+    #[allow(clippy::cast_precision_loss, reason = "a margin's pixels")]
+    let margin = quest_map::EDGE as f32 * scale;
     let axis = |at: f32, (low, high): (f32, f32)| {
         if (low..low + margin).contains(&at) {
             1.0
@@ -373,10 +375,10 @@ pub fn push(p: Pos2, frame: Rect, margin: f32) -> Vec2 {
         }
     };
 
-    if frame.contains(p) {
+    if window.contains(p) {
         vec2(
-            axis(p.x, (frame.left(), frame.right())),
-            axis(p.y, (frame.top(), frame.bottom())),
+            axis(p.x, (window.left(), window.right())),
+            axis(p.y, (window.top(), window.bottom())),
         )
     } else {
         Vec2::ZERO
@@ -695,11 +697,22 @@ mod tests {
 
     #[test]
     fn eight_pixels_from_the_frames_edges_push_the_map() {
-        assert_eq!(push(pos2(7.0, 600.0), FRAME, 8.0), vec2(1.0, 0.0));
-        assert_eq!(push(pos2(8.0, 8.0), FRAME, 8.0), Vec2::ZERO);
-        assert_eq!(push(pos2(1393.0, 1193.0), FRAME, 8.0), vec2(-1.0, -1.0));
-        assert_eq!(push(pos2(700.0, 3.0), FRAME, 8.0), vec2(0.0, 1.0));
-        assert_eq!(push(pos2(1500.0, 3.0), FRAME, 8.0), Vec2::ZERO);
+        assert_eq!(push(pos2(7.0, 600.0), FRAME, 1.0), vec2(1.0, 0.0));
+        assert_eq!(push(pos2(8.0, 8.0), FRAME, 1.0), Vec2::ZERO);
+        assert_eq!(push(pos2(1393.0, 1193.0), FRAME, 1.0), vec2(-1.0, -1.0));
+        assert_eq!(push(pos2(700.0, 3.0), FRAME, 1.0), vec2(0.0, 1.0));
+        assert_eq!(push(pos2(1500.0, 3.0), FRAME, 1.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn the_spread_maps_edges_follow_the_window() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1512.0, 982.0));
+        let (fit, _) = spread(window);
+
+        assert_eq!(push(pos2(756.0, 0.0), window, fit.scale), vec2(0.0, 1.0));
+        assert_eq!(push(pos2(756.0, 981.0), window, fit.scale), vec2(0.0, -1.0));
+        assert_eq!(push(pos2(756.0, 10.0), window, fit.scale), Vec2::ZERO);
+        assert_eq!(push(pos2(756.0, -1.0), window, fit.scale), Vec2::ZERO);
     }
 
     /// The bottom bar's pieces, each snapped to pixels on its own, still

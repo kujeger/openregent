@@ -1725,23 +1725,27 @@ fn map(
     let original = book.map.as_ref()?;
     // The frame spread to the window's edges at the interface's scale
     // (`fit::spread`).
-    let (spread, size) = fit::spread(ctx.viewport_rect());
+    let viewport = ctx.viewport_rect();
+    let (spread, size) = fit::spread(viewport);
     let map = &original.at(size);
     let mut canvas = Canvas::new(ctx, (ink, shared), map.frame);
 
     canvas.fit = spread;
 
     let frame = Rect::from_min_size(Pos2::ZERO, map.frame);
-    let pointer = canvas.pointer().filter(|_| live == Live::Yes);
+    let cursor = ctx.pointer_hover_pos().filter(|_| live == Live::Yes);
+    let pointer = cursor.map(|at| canvas.fit.back(at));
     let response = canvas.ui.interact(
         canvas.fit.rect(frame),
         canvas.ui.id().with("quest map"),
         Sense::click_and_drag(),
     );
     let page = canvas.fit;
+    // Test the pointer before the layout fit can round it outside the frame.
+    let push = cursor.map_or(Vec2::ZERO, |at| fit::push(at, viewport, page.scale));
 
     let focus = view.hover.and_then(|q| book.quests[q].slot);
-    let lens = scrolled(ctx, (page, pointer), (map, &response, focus), view);
+    let lens = scrolled(ctx, (page, pointer), push, (map, &response, focus), view);
 
     // What is under the pointer: a quest or the jewel, not a frame piece.
     let pieces: Vec<&quest_map::Placed> = map
@@ -2034,6 +2038,7 @@ fn marks(
 fn scrolled(
     ctx: &egui::Context,
     (fit, pointer): (Fit, Option<Pos2>),
+    push: Vec2,
     (map, response, focus): (&art::Map, &egui::Response, Option<usize>),
     view: &mut View,
 ) -> Lens {
@@ -2070,9 +2075,6 @@ fn scrolled(
         None => opened,
     };
 
-    #[allow(clippy::cast_precision_loss, reason = "a margin's pixels")]
-    let margin = quest_map::EDGE as f32;
-    let push = pointer.map_or(Vec2::ZERO, |p| fit::push(p, frame, margin));
     let edge = push * SCROLL_SPEED * ctx.input(|i| i.stable_dt);
     let drag = pointer.map_or(Vec2::ZERO, |_| dragged(ctx, response) / fit.scale);
     let lens = Lens {
