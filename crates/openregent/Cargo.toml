@@ -66,6 +66,10 @@ trace = ["bevy/trace_chrome", "dep:tracing-chrome"]
 [lints]
 workspace = true
 
+# AppKit's game fullscreen mode (`draw::fullscreen`).
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30.13", default-features = false }
+
 # glibc's `mallopt`, for the arena limit (`main`).
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"

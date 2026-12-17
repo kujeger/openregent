@@ -6,10 +6,17 @@
 //!  [ui] window ──> the primary window's mode, each change
 //!  Alt+Enter   ──> windowed <-> full_screen, saved
 //! ```
+//!
+//! On macOS, full screen uses Winit's simple fullscreen so the system
+//! menu bar and Dock stay hidden at the edges of the screen.
 
+#[cfg(target_os = "macos")]
+use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, VideoModeSelection, WindowMode as Mode};
 use bevy_egui::EguiContexts;
+#[cfg(target_os = "macos")]
+use winit::platform::macos::WindowExtMacOS;
 
 use crate::files::config::{self, Settings, WindowMode};
 
@@ -19,11 +26,15 @@ const FLIP_KEYS: [KeyCode; 2] = [KeyCode::Enter, KeyCode::NumpadEnter];
 /// The Alt keys.
 const ALT_KEYS: [KeyCode; 2] = [KeyCode::AltLeft, KeyCode::AltRight];
 
-/// Bevy's window mode for `mode`, on the window's own screen.
+/// Bevy's window mode for `mode`, on the window's own screen. On macOS,
+/// `simple_fullscreen` takes a windowed window to the size of its screen.
 #[must_use]
 pub const fn mode(mode: WindowMode) -> Mode {
     match mode {
         WindowMode::Windowed => Mode::Windowed,
+        #[cfg(target_os = "macos")]
+        WindowMode::FullScreen => Mode::Windowed,
+        #[cfg(not(target_os = "macos"))]
         WindowMode::FullScreen => Mode::BorderlessFullscreen(MonitorSelection::Current),
         WindowMode::Exclusive => {
             Mode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current)
@@ -44,6 +55,33 @@ pub fn apply(settings: Res<Settings>, mut windows: Query<&mut Window, With<Prima
             window.mode = wanted;
         }
     }
+}
+
+/// Use the native window once Winit has created it. This also handles
+/// settings changes and restores the window before entering exclusive mode.
+#[cfg(target_os = "macos")]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a Bevy system takes its parameters by value"
+)]
+fn simple_fullscreen(
+    settings: Res<Settings>,
+    primary: Query<Entity, With<PrimaryWindow>>,
+    _main_thread: NonSendMarker,
+) {
+    let Ok(entity) = primary.single() else {
+        return;
+    };
+    let fullscreen = settings.ui.window == WindowMode::FullScreen;
+
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        if let Some(window) = windows.get_window(entity)
+            && window.simple_fullscreen() != fullscreen
+            && window.set_simple_fullscreen(fullscreen)
+        {
+            debug!(fullscreen, size = ?window.inner_size(), "macOS fullscreen changed");
+        }
+    });
 }
 
 /// Whether Alt+Enter went down this frame.
@@ -97,6 +135,8 @@ pub fn game_key(
 /// The window kept to the setting, and the menus' key.
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, (apply, menu_key.run_if(not(crate::menu::in_game))));
+    #[cfg(target_os = "macos")]
+    app.add_systems(Update, simple_fullscreen.before(apply));
 }
 
 #[cfg(test)]
@@ -112,12 +152,15 @@ mod tests {
             .spawn((Window::default(), PrimaryWindow))
             .id();
         let mut settings = Settings::default();
-
-        settings.ui.window = WindowMode::FullScreen;
+        settings.ui.window = WindowMode::Exclusive;
         app.insert_resource(settings).add_systems(Update, apply);
         app.update();
 
         let shown = |app: &App| app.world().get::<Window>(window).map(|w| w.mode);
+        assert_eq!(shown(&app), Some(mode(WindowMode::Exclusive)));
+
+        app.world_mut().resource_mut::<Settings>().ui.window = WindowMode::FullScreen;
+        app.update();
 
         assert_eq!(shown(&app), Some(mode(WindowMode::FullScreen)));
 

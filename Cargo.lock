@@ -5431,6 +5431,7 @@ dependencies = [
  "toml_edit",
  "tracing-chrome",
  "wgpu",
+ "winit",
  "zstd",
 ]
 
