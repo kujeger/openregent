@@ -268,6 +268,10 @@ impl Catalogue {
     }
 
     /// [`Catalogue::read`], and what its buildings' attacks were read from.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over each archive's records"
+    )]
     fn gathered(hd: &Path) -> Result<(Self, Armoury), String> {
         let shipped = shipped(hd)?;
         let (mut paths, mut programs) = (shipped.archives, shipped.programs);
@@ -377,7 +381,7 @@ impl Catalogue {
                         .as_deref()
                         .and_then(|locale| locale.key(b"UNTN", code))
                     {
-                        entry.title = title.to_owned();
+                        title.clone_into(&mut entry.title);
                     }
 
                     entry.help = topic

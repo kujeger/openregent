@@ -26,7 +26,7 @@
 //! the same table and key. TOML files directly in the directory are
 //! accepted as a flat locale, before the archive folders.
 //!
-//! An `openregent.cam/ui.toml` holds OpenRegent's own interface strings:
+//! An `openregent.cam/ui.toml` holds `OpenRegent`'s own interface strings:
 //! top-level keys are the English text shown in code and values their
 //! translations. The font renderer asks for these before drawing a
 //! complete string.
@@ -180,7 +180,7 @@ impl Locale {
         Ok(())
     }
 
-    /// Add OpenRegent's own English-to-local text entries.
+    /// Add `OpenRegent`'s own English-to-local text entries.
     ///
     /// # Errors
     ///
@@ -217,7 +217,7 @@ impl Locale {
             .map(Box::as_ref)
     }
 
-    /// The local text for one of OpenRegent's own interface strings.
+    /// The local text for one of `OpenRegent`'s own interface strings.
     #[must_use]
     pub fn ui(&self, source: &str) -> Option<&str> {
         self.ui.get(source).map(Box::as_ref)
@@ -253,7 +253,7 @@ pub fn active() -> Option<Arc<Locale>> {
     ACTIVE.get().cloned()
 }
 
-/// Locate a complete OpenRegent interface string in the process locale.
+/// Locate a complete `OpenRegent` interface string in the process locale.
 #[must_use]
 pub fn ui_text(source: &str) -> Option<&'static str> {
     ACTIVE.get()?.ui(source)
