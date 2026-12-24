@@ -31,18 +31,27 @@ again.
 
 ## Text files
 
-Each `.toml` file directly inside `directory` is one `STRT` table. Its file stem
-is the table's four characters: `GMTX.toml`, `QUES.toml`, `UNTN.toml`. The
-top-level keys are the game's indices or keys, and the values are the replacement
-strings. Files are read in name order; a later value replaces an earlier one.
+The directory has one folder per archive, named as the game's file:
+`textdata.cam/`, `gpltext.cam/`, `mx_textdata.cam/`, `mx_gpltext.cam/` and
+`mx_rgstext.cam/`. Text tables embedded only in the `Data/UIData_*.dat` archive
+go in `UIData_1920_1200.dat/`. OpenRegent's own display strings go in
+`openregent.cam/ui.toml`.
+
+Each other `.toml` file is one `STRT` table, its stem the table's four
+characters: `GMTX.toml`, `QUES.toml`, `UNTN.toml`. The top-level keys are the
+game's indices or keys, and the values are the replacement strings. Folders
+are read in game archive order: base archives first, then the expansion's
+`mx_` archives, each in name order. Within a table, a later value replaces an
+earlier one. A file's parent folder only groups it for proofreading; the
+lookup covers the same table name from any archive.
 
 ```toml
-# GMTX.toml — numeric indices
+# textdata.cam/GMTX.toml — numeric indices
 5 = " (%d of %d hp, %d 金币)"
 10 = "已征募：%s"
 23 = "去掉该旗帜吗？\n(你不能收回你的金币)"
 
-# QUES.toml — four-character keys
+# mx_gpltext.cam/QUES.toml — four-character keys
 QU06 = "清算之日"
 ```
 
@@ -51,9 +60,10 @@ QU06 = "清算之日"
 - A four-character ASCII key is a keyed entry, as used by `QUES`, `HPTX`, `UNTN`
   and `ACTN`.
 - Values are standard TOML strings, UTF-8 encoded. Use `\n`, `\r`, `\t`,
-  `\u0001` and TOML multiline strings where the text needs them. Colour markup
-  (`\u0001RRGGBB`, XML colour tags) and `%s` / `%d` conversions are kept exactly
-  as they are in the string.
+  TOML multiline strings where the text needs them. Write colour markup as
+  `|cRRGGBB` (the form the old string editor's PO files use) or the original
+  `\u0001RRGGBB`; XML colour tags are also read. `%s` / `%d` conversions are
+  kept exactly as they are in the string.
 - Other files in the directory (fonts, READMEs, etc.) are ignored.
 - A missing entry falls back to the game's own text. A malformed file, a
   non-string value, or a key that is neither decimal nor four ASCII characters
@@ -69,21 +79,49 @@ The directory is read once at startup into a map. Lookups borrow the loaded
 string (`Cow::Borrowed`) instead of formatting or allocating; the common case is
 one hash lookup for each displayed string.
 
+## Display names and whole interface strings
+
+Not all the original's words come from `STRT`. A unit or spell's displayed name
+is the `HEAD` title in its `DUNT`/`DACT` descriptor, and OpenRegent drew these
+directly. The external locale's `UNTN` and `ACTN` entries now replace those
+names wherever they are shown, without changing the internal `HEAD` name that
+scripts and mods use. With no external entry, the descriptor title stays as it
+was.
+
+The text tables embedded in `Data/UIData_1920_1200.dat` (`APd9`, `APda`, `APdb`
+and `APdc`) are another source the original PO catalog misses. They are read by
+the same external table lookup, so their translated TOMLs cover the quest map
+and its options.
+
+OpenRegent's own menus and settings have words no `STRT` index can identify.
+`openregent.cam/ui.toml` maps each complete English source string to its
+translation:
+
+```toml
+"Adjust Settings" = "调整设置"
+"PROFILE" = "档案"
+"BOOK OF LORE" = "知识之书"
+```
+
+The menu's font measurement, wrapping and drawing pass consult this map before
+handling an entire string. A missing key falls through unchanged. It applies
+only to whole strings, so names, values and formatting stay untouched.
+
 ### Converting gettext PO catalogs
 
 [`tools/po_to_locale.py`](../../tools/po_to_locale.py) converts `.po` files into
 this directory format:
 
 ```sh
-python tools/po_to_locale.py <out> <base-po-dir> <expansion-po-dir>...
+python tools/po_to_locale.py <out> <cam-po-dir>...
 ```
 
-Each `<table>.po` becomes `<table>.toml`. A PO `msgctxt` that is a decimal
-`u32` holding four printable ASCII bytes, as old export tools wrote for keyed
-tables, becomes that four-character key (`QU06`); a numeric index stays
-decimal. Later source directories replace values from earlier ones. Untranslated
-entries are left out so the game's own text remains the fallback; an explicitly
-empty `msgstr` is kept.
+Each source directory is named for its CAM (`textdata.cam`, `mx_textdata.cam`)
+and its `<table>.po` becomes `<out>/<cam>/<table>.toml`. A PO `msgctxt` that is
+a decimal `u32` holding four printable ASCII bytes, as old export tools wrote
+for keyed tables, becomes that four-character key (`QU06`); a numeric index
+stays decimal. Untranslated entries are left out so the game's own text remains
+the fallback; an explicitly empty `msgstr` is kept.
 
 ## Font
 
