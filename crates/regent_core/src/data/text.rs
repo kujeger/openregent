@@ -303,6 +303,13 @@ impl<'a> Text<'a> {
         self.locale.as_deref()?.key(id, key)
     }
 
+    /// The external locale's goal (`long == false`) or background
+    /// (`long == true`) for quest `key`.
+    #[must_use]
+    pub fn brief(&self, key: &str, long: bool) -> Option<&str> {
+        self.locale.as_deref()?.brief(key, long)
+    }
+
     /// The same, with `strings` for what the tables miss.
     #[must_use]
     pub fn with_strings(self, strings: Strings) -> Self {
@@ -340,7 +347,7 @@ impl<'a> Text<'a> {
     /// The string `at` refers to.
     #[must_use]
     pub fn get(&self, at: Ref) -> Option<Cow<'_, str>> {
-        self.row(at.table, at.index)
+        self.at(&at.table.0, at.index)
     }
 
     /// Table `id`'s `index`th string, as [`Text::at`] counts.
@@ -986,6 +993,7 @@ mod tests {
         };
 
         assert_eq!(text.gmtx(0).as_deref(), Some("中文%s"));
+        assert_eq!(text.get(Ref::gmtx(0)).as_deref(), Some("中文%s"));
         assert_eq!(
             text.external_key(b"QUES", FourCc::new(b"QU06")),
             Some("清算之日")

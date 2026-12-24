@@ -30,6 +30,9 @@
 //! top-level keys are the English text shown in code and values their
 //! translations. The font renderer asks for these before drawing a
 //! complete string.
+//!
+//! An `openregent.cam/quests.toml` holds quest briefing overrides:
+//! `"QU01.short"` and `"QU01.long"` are the quest's goal and background.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -52,6 +55,7 @@ enum Entry {
 pub struct Locale {
     entries: HashMap<(FourCc, Entry), Box<str>>,
     ui: HashMap<Box<str>, Box<str>>,
+    briefs: HashMap<(Box<str>, bool), Box<str>>,
 }
 
 impl Locale {
@@ -134,6 +138,13 @@ impl Locale {
                 continue;
             }
 
+            if stem.eq_ignore_ascii_case("quests") {
+                locale
+                    .add_quest_file(&text)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                continue;
+            }
+
             let table = FourCc::new(&stem.as_bytes().try_into().map_err(|_| {
                 format!("{}: the table id is not four ASCII bytes", path.display())
             })?);
@@ -201,6 +212,44 @@ impl Locale {
         Ok(())
     }
 
+    /// Add quest briefing overrides: `KEY.short` is the goal and
+    /// `KEY.long` the background.
+    ///
+    /// # Errors
+    ///
+    /// A malformed file, a key other than `KEY.short` or `KEY.long`, or
+    /// a value that is not a string.
+    pub fn add_quest_file(&mut self, text: &str) -> Result<(), String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let values: Table = toml::from_str(text).map_err(|e| e.to_string())?;
+
+        for (key, value) in values {
+            let (quest, part) = key
+                .rsplit_once('.')
+                .ok_or_else(|| format!("quest brief key {key:?} is not KEY.short or KEY.long"))?;
+            let long = match part {
+                "short" => false,
+                "long" => true,
+                _ => {
+                    return Err(format!(
+                        "quest brief key {key:?} is not KEY.short or KEY.long"
+                    ));
+                }
+            };
+            if quest.is_empty() {
+                return Err(format!("quest brief key {key:?} has no quest id"));
+            }
+            let Value::String(translation) = value else {
+                return Err(format!("quest brief {key:?} is not a string"));
+            };
+
+            self.briefs
+                .insert((quest.into(), long), translation.into_boxed_str());
+        }
+
+        Ok(())
+    }
+
     /// The replacement for table `table`'s ordinal `index`.
     #[must_use]
     pub fn index(&self, table: &[u8; 4], index: usize) -> Option<&str> {
@@ -221,6 +270,13 @@ impl Locale {
     #[must_use]
     pub fn ui(&self, source: &str) -> Option<&str> {
         self.ui.get(source).map(Box::as_ref)
+    }
+
+    /// The localized goal (`long == false`) or background (`long == true`)
+    /// of quest `key`.
+    #[must_use]
+    pub fn brief(&self, key: &str, long: bool) -> Option<&str> {
+        self.briefs.get(&(key.into(), long)).map(Box::as_ref)
     }
 
     /// Number of replacement strings held.
@@ -384,5 +440,20 @@ mod tests {
         assert_eq!(locale.ui("MAIN MENU"), Some("主菜单"));
         assert_eq!(locale.ui("BOOK OF LORE"), Some("知识之书"));
         assert_eq!(locale.ui("MENU"), None);
+    }
+
+    #[test]
+    fn a_quest_file_replaces_goals_and_backgrounds_separately() {
+        let mut locale = Locale::default();
+        locale
+            .add_quest_file(
+                "\"QU01.short\" = \"建设一座竞技场。\"\n\"QU01.long\" = \"不要灰心，陛下。\"\n",
+            )
+            .expect("quest briefs");
+
+        assert_eq!(locale.brief("QU01", false), Some("建设一座竞技场。"));
+        assert_eq!(locale.brief("QU01", true), Some("不要灰心，陛下。"));
+        assert_eq!(locale.brief("QU02", false), None);
+        assert!(locale.add_quest_file("\"QU01.title\" = \"x\"").is_err());
     }
 }
