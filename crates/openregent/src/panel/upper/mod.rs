@@ -180,9 +180,10 @@ impl Chosen {
         let unit = corpus.unit(code);
         let piece = world.piece(agent);
         let attribute = |key| piece.and_then(|p| attrib::get(&p.attributes, key));
-        let title = unit
-            .as_ref()
-            .map_or_else(|| code.to_string(), |u| u.desc.head.title().into_owned());
+        let title = unit.as_ref().map_or_else(
+            || code.to_string(),
+            |u| portrait::unit_title(&corpus.text, &u.desc),
+        );
         let who = portrait::who(world, agent, code);
         let name = portrait::dropped_name(&corpus.catalogue, &corpus.text, world, agent)
             .unwrap_or_else(|| portrait::panel_name(&corpus.catalogue, &corpus.text, &who, &title));

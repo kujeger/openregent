@@ -384,10 +384,10 @@ pub fn map_unit(
 /// flag" (panel name: `GSUnit` names none). It has no
 /// hit points, gold or doing.
 #[must_use]
-pub fn message_flag(catalogue: &Catalogue<'_>) -> Option<String> {
+pub fn message_flag(catalogue: &Catalogue<'_>, text: &Text<'_>) -> Option<String> {
     let unit = Unit::find(catalogue, MESSAGE_FLAG)?.ok()?;
 
-    Some(unit.desc.head.title().into_owned())
+    Some(portrait::unit_title(text, &unit.desc))
 }
 
 /// `Base_BuildingController`'s checks, each by its tick: the tax

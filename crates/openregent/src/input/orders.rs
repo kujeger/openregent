@@ -132,7 +132,10 @@ impl Titles {
             .or_insert_with(|| {
                 Unit::find(&corpus.catalogue, code)
                     .and_then(Result::ok)
-                    .map_or_else(|| code.to_string(), |u| u.desc.head.title().into_owned())
+                    .map_or_else(
+                        || code.to_string(),
+                        |u| regent_core::view::panel::portrait::unit_title(&corpus.text, &u.desc),
+                    )
             })
             .clone()
     }

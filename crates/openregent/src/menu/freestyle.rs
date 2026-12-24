@@ -215,7 +215,7 @@ impl Lists {
             goals,
             gold_text,
             trees,
-            rows: regent_core::view::menu::tree::Rows::of(catalogue),
+            rows: regent_core::view::menu::tree::Rows::localized(catalogue, &text),
             imports,
             save_name: gmtx(SAVE_NAME_TEXT).unwrap_or_default(),
             forces,

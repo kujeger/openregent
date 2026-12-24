@@ -389,7 +389,7 @@ fn detail(ui: &mut Ui, (corpus, rows): (&Corpus, &Rows), selection: &mut Selecti
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         // Display name, then internal name.
-        let title = unit.desc.head.title();
+        let title = regent_core::view::panel::portrait::unit_title(&corpus.text, &unit.desc);
         let internal = String::from_utf8_lossy(unit.desc.head.name);
 
         ui.heading(format!("{} {title}", unit.id));

@@ -181,6 +181,7 @@ impl Font {
     /// markup, not drawn, left out.
     #[must_use]
     pub fn width(self, ctx: &egui::Context, scale: f32, text: &str) -> f32 {
+        let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
         let id = self.id(scale);
         let drawn: String = regent_core::data::text::spans(text)
             .map(|s| s.text)
@@ -316,10 +317,12 @@ fn edge(catalogue: &Catalogue<'_>, at: Located) -> Option<f32> {
 }
 
 /// `text` broken into lines at most `width` wide by `measure`, a line's
-/// width: CR, LF and CR LF breaks kept, words split at spaces, a word
-/// wider than `width` alone.
+/// width: CR, LF and CR LF breaks kept. Latin runs split at spaces; a
+/// CJK character is a word of its own, so Chinese breaks between
+/// characters. A word wider than `width` stands alone.
 #[must_use]
 pub fn wrap(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     line_breaks(text)
         .split('\n')
         .flat_map(|paragraph| {
@@ -327,8 +330,15 @@ pub fn wrap(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String
             let indent = paragraph.len() - paragraph.trim_start().len();
             let mut line = paragraph[..indent].to_owned();
 
-            for word in paragraph.split_whitespace() {
-                let longer = format!("{line} {word}");
+            for (word, after_space) in wrapped_words(paragraph, indent) {
+                let mut longer = String::with_capacity(line.len() + word.len() + 1);
+                longer.push_str(&line);
+
+                if after_space && !line.trim_end().is_empty() {
+                    longer.push(' ');
+                }
+
+                longer.push_str(word);
 
                 if line.trim().is_empty() {
                     line.push_str(word);
@@ -343,6 +353,57 @@ pub fn wrap(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String
             lines
         })
         .collect()
+}
+
+/// The words of `paragraph` from `indent`, with whether whitespace stood
+/// before each. A CJK character is one word; another run of non-space
+/// characters is one word. Whitespace itself is never returned.
+fn wrapped_words(paragraph: &str, indent: usize) -> impl Iterator<Item = (&str, bool)> {
+    struct Words<'a> {
+        text: &'a str,
+        at: usize,
+        after_space: bool,
+    }
+
+    impl<'a> Iterator for Words<'a> {
+        type Item = (&'a str, bool);
+
+        fn next(&mut self) -> Option<Self::Item> {
+            while let Some(c) = self.text[self.at..].chars().next() {
+                if c.is_whitespace() {
+                    self.after_space = true;
+                    self.at += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+
+            let start = self.at;
+            let first = self.text[start..].chars().next()?;
+            let after_space = self.after_space;
+            self.after_space = false;
+
+            if regent_core::data::text::is_cjk(first) {
+                self.at += first.len_utf8();
+            } else {
+                while let Some(c) = self.text[self.at..].chars().next() {
+                    if c.is_whitespace() || regent_core::data::text::is_cjk(c) {
+                        break;
+                    }
+
+                    self.at += c.len_utf8();
+                }
+            }
+
+            Some((&self.text[start..self.at], after_space))
+        }
+    }
+
+    Words {
+        text: paragraph,
+        at: indent,
+        after_space: false,
+    }
 }
 
 /// The narrowest width, at most `width`, that a text takes as many
@@ -439,6 +500,7 @@ pub fn hot(
     key: Option<i32>,
     (colour, hot): (Color32, Color32),
 ) -> Vec<(Color32, String)> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     let at = key
         .and_then(|k| menu::hotkey_letter(text, k))
         .filter(|&at| text.is_char_boundary(at + 1));
@@ -500,6 +562,7 @@ pub fn recoloured(
 /// (the sign's `AITX`), LF or CR LF (`text::unescaped`).
 #[must_use]
 pub fn painted(text: &str, start: Color32) -> Vec<Vec<(char, Color32)>> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     let normalized = line_breaks(text);
     let cells: Vec<(char, Color32)> = spans(&normalized, start)
         .into_iter()
@@ -517,6 +580,7 @@ pub fn painted(text: &str, start: Color32) -> Vec<Vec<(char, Color32)>> {
 /// text before any takes `start`. Empty runs dropped.
 #[must_use]
 pub fn spans(text: &str, start: Color32) -> Vec<(Color32, String)> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     regent_core::data::text::spans(text)
         .filter(|s| !s.text.is_empty())
         .map(|s| {
@@ -614,6 +678,19 @@ mod tests {
     #[test]
     fn a_word_wider_than_the_box_stands_alone() {
         assert_eq!(wrap("a bbbbbb c", 3.0, &chars), ["a", "bbbbbb", "c"]);
+    }
+
+    /// Chinese has no spaces: every character is a break point. A Latin
+    /// run beside it stays one word, and explicit spaces stay spaces.
+    #[test]
+    fn cjk_characters_wrap_one_by_one_beside_latin_words() {
+        assert_eq!(
+            wrap("中文测试abc中文", 6.0, &chars),
+            ["中文测试", "abc中文"]
+        );
+        assert_eq!(wrap("中文 测试", 3.0, &chars), ["中文", "测试"]);
+        assert_eq!(wrap("abc中文def", 5.0, &chars), ["abc中文", "def"]);
+        assert_eq!(wrap("中 文", 3.0, &chars), ["中 文"]);
     }
 
     #[test]

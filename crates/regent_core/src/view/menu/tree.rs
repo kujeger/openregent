@@ -133,6 +133,18 @@ impl Rows {
     /// building name less).
     #[must_use]
     pub fn of(catalogue: &Catalogue<'_>) -> Rows {
+        Self::named(catalogue, |unit| unit.head.title().into_owned())
+    }
+
+    /// [`Rows::of`] with the external localisation's display names.
+    #[must_use]
+    pub fn localized(catalogue: &Catalogue<'_>, text: &crate::data::text::Text<'_>) -> Rows {
+        Self::named(catalogue, |unit| {
+            crate::view::panel::portrait::unit_title(text, unit)
+        })
+    }
+
+    fn named(catalogue: &Catalogue<'_>, title: impl Fn(&desc::Unit<'_>) -> String) -> Rows {
         let units: BTreeMap<FourCc, desc::Unit<'_>> = catalogue
             .tagged(b"DUNT")
             .filter_map(|(_, record)| {
@@ -153,7 +165,7 @@ impl Rows {
                 let listed = u.can_use(User::HumanPlayer)
                     && (!building.has(BuildingFlag::NotBuildable) || upgrade);
                 let counted = !(code.0[..3] == UNCOUNTED_PREFIX || *code == UNCOUNTED || upgrade);
-                let name = u.head.title().into_owned();
+                let name = title(u);
 
                 listed.then(|| {
                     let row = Row {

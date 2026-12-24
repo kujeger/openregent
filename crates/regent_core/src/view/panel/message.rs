@@ -58,7 +58,7 @@ pub const FOLLOW_DEFAULT: bool = true;
 
 /// Message `message`'s text: none for 0, else its `AITX` entry.
 #[must_use]
-pub fn text<'a>(text: &Text<'a>, message: i32) -> Option<Cow<'a, str>> {
+pub fn text<'a>(text: &'a Text<'_>, message: i32) -> Option<Cow<'a, str>> {
     if message == 0 {
         None
     } else {

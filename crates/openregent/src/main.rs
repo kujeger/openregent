@@ -42,9 +42,11 @@ mod ui;
 mod video;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use bevy::log::error;
+use bevy::log::{error, info};
 use clap::{CommandFactory, FromArgMatches};
+use regent_core::data::localization::{self as locale, Locale};
 use regent_core::data::text::Text;
 use regent_core::sim::world::offer::Menu;
 
@@ -109,6 +111,7 @@ fn arenas() {
 const fn arenas() {}
 
 fn run(cli: &Cli, opening: Opening) -> Result<(), String> {
+    install_localization()?;
     let install = Install::find()?;
 
     if cli.mode.headless {
@@ -119,6 +122,32 @@ fn run(cli: &Cli, opening: Opening) -> Result<(), String> {
         Opening::Menus => menus(cli, &install, (None, cli.mode.local)),
         Opening::Options => asked_for(cli, &install),
     }
+}
+
+/// Read the configured UTF-8 text directory and optional font. No
+/// `[localization]` section leaves the built-in English text and font.
+fn install_localization() -> Result<(), String> {
+    let Some(choice) = files::localization::load()? else {
+        return Ok(());
+    };
+    let text = Locale::read_dir(&choice.directory)
+        .map_err(|e| format!("localization {}: {e}", choice.language))?;
+
+    if let Some(path) = &choice.font {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        ui::typeface::set_font(bytes);
+    }
+
+    let entries = text.len();
+    locale::install(Arc::new(text)).map_err(|_| "localization installed twice".to_owned())?;
+    info!(
+        "localization: {} entries for {} from {}",
+        entries,
+        choice.language,
+        choice.directory.display()
+    );
+
+    Ok(())
 }
 
 /// With `--server`, the guests waited for and welcomed to `setup`'s

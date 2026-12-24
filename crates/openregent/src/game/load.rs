@@ -206,10 +206,21 @@ pub fn quests(
 
     installed
         .chain(modded)
-        .map(|(quest, origin)| Offered {
-            title: quest.title(&text),
-            quest,
-            origin,
+        .map(|(mut quest, origin)| {
+            let key = quest.key.to_string();
+
+            if let Some(goal) = text.brief(&key, false) {
+                goal.clone_into(&mut quest.short);
+            }
+            if let Some(background) = text.brief(&key, true) {
+                background.clone_into(&mut quest.long);
+            }
+
+            Offered {
+                title: quest.title(&text),
+                quest,
+                origin,
+            }
         })
         .collect()
 }

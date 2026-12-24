@@ -42,7 +42,7 @@ use crate::sim::world::kind;
 use crate::content::imagery::{Animation, FrameSource};
 use crate::content::unit::Unit;
 use crate::data::catalogue::Catalogue;
-use crate::data::text::{Ref, Text, printf};
+use crate::data::text::{Ref, Text, UNIT_NAMES, printf};
 use crate::sim::world::{self, World, chat::Who};
 use crate::view::sprite::Sprite;
 
@@ -239,13 +239,25 @@ pub fn title(
     unit: &desc::Unit<'_>,
     named: Option<&str>,
 ) -> Result<String> {
-    let strung = |title: String| text.strings().of(&title).map_or(title, str::to_owned);
-
     match (named.filter(|n| !n.is_empty()), unit.building()) {
         (Some(name), _) => Ok(name.to_owned()),
-        (None, Some(_)) => Ok(strung(root(catalogue, unit)?).to_ascii_uppercase()),
-        (None, None) => Ok(strung(unit.head.title().into_owned())),
+        (None, Some(_)) => Ok(root(catalogue, text, unit)?.to_ascii_uppercase()),
+        (None, None) => Ok(unit_title(text, unit)),
     }
+}
+
+/// A descriptor's display title: the external localisation's `UNTN`
+/// entry where present, else its XML string override, else its `HEAD`
+/// title. The original `UNTN` table is not used here: a mod's descriptor
+/// name still wins in the shipped game's English.
+#[must_use]
+pub fn unit_title(text: &Text<'_>, unit: &desc::Unit<'_>) -> String {
+    if let Some(name) = text.external_key(UNIT_NAMES, unit.head.id) {
+        return name.to_owned();
+    }
+
+    let title = unit.head.title().into_owned();
+    text.strings().of(&title).map_or(title, str::to_owned)
 }
 
 /// A unit's own name, method: what `SpecifyName` gave, else `AP:1`
@@ -344,16 +356,7 @@ pub fn listed_name(catalogue: &Catalogue<'_>, text: &Text, who: &Who) -> String 
 
     if own.is_empty() {
         // Flags 0: its own title, looked up in the XML strings.
-        unit().map_or_else(
-            || who.code.to_string(),
-            |u| {
-                let own = u.head.title();
-
-                text.strings()
-                    .of(&own)
-                    .map_or_else(|| own.into_owned(), str::to_owned)
-            },
-        )
+        unit().map_or_else(|| who.code.to_string(), |u| unit_title(text, &u))
     } else {
         own
     }
@@ -377,7 +380,7 @@ pub fn numbered(
     unit: &desc::Unit<'_>,
     number: i32,
 ) -> Result<Option<String>> {
-    let title = root(catalogue, unit)?;
+    let title = root(catalogue, text, unit)?;
 
     Ok(text
         .get(NUMBERED_TEXT)
@@ -392,7 +395,7 @@ pub fn illusion(catalogue: &Catalogue<'_>, text: &Text, code: FourCc) -> Option<
     let unit = Unit::descriptor(catalogue, code)?.ok()?;
     let format = text.get(Ref::gmtx(world::naming::ILLUSION_TEXT))?;
 
-    Some(printf(&format, &[(&unit.head.title().into_owned()).into()]))
+    Some(printf(&format, &[(&unit_title(text, &unit)).into()]))
 }
 
 /// A reward flag's help topic, "Heroes are often motivated by rewards
@@ -446,8 +449,12 @@ pub fn help_page(selection: &crate::view::menu::Layout) -> FourCc {
 const UPGRADE_STEPS: usize = 2;
 
 /// The title at the start of a building's `UpgradeFrom` chain.
-pub(crate) fn root(catalogue: &Catalogue<'_>, unit: &desc::Unit<'_>) -> Result<String> {
-    let mut title = unit.head.title().into_owned();
+pub(crate) fn root(
+    catalogue: &Catalogue<'_>,
+    text: &Text<'_>,
+    unit: &desc::Unit<'_>,
+) -> Result<String> {
+    let mut title = unit_title(text, unit);
     let mut from = unit.building().and_then(|b| b.upgrade_from());
 
     for _ in 0..UPGRADE_STEPS {
@@ -456,7 +463,7 @@ pub(crate) fn root(catalogue: &Catalogue<'_>, unit: &desc::Unit<'_>) -> Result<S
             break;
         };
 
-        title = up.head.title().into_owned();
+        title = unit_title(text, &up);
         from = up.building().and_then(|b| b.upgrade_from());
     }
 

@@ -14,6 +14,8 @@
 //!                apart, never written as an active value or in the editor
 //!  [paths] mods ──> more folders to find mods in ([`mods_at`], `env`):
 //!                the same
+//!  [localization] ──> external UTF-8 text and an optional font
+//!                ([`super::localization`])
 //! ```
 //!
 //! The mod list and its toggle have their own file, `mods.toml`
@@ -44,7 +46,12 @@ const OPTIONAL: &str = "\
 # Override the install or add mod folders:\n\
 # [paths]\n\
 # majesty_hd = \"/path/to/Majesty HD\"\n\
-# mods = [\"/path/to/mods\"]\n\n";
+# mods = [\"/path/to/mods\"]\n\n\
+# Use UTF-8 text and a font from outside the game install:\n\
+# [localization]\n\
+# language = \"zh_CN\"\n\
+# directory = \"/path/to/locales/zh_CN\"\n\
+# font = \"/path/to/fonts/NotoSansSC-Regular.ttf\"\n\n";
 
 /// Every setting.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Sections)]
@@ -732,7 +739,7 @@ pub fn mods_at(path: &Path) -> Vec<PathBuf> {
 }
 
 /// `value` with `~/` expanded; relative, from `dir`.
-fn expanded(dir: &Path, value: &str) -> PathBuf {
+pub(crate) fn expanded(dir: &Path, value: &str) -> PathBuf {
     match (value.strip_prefix("~/"), dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => dir.join(value),

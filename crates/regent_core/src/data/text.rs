@@ -89,9 +89,11 @@
 use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::data::FourCc;
 use crate::data::fourcc::string_id;
+use crate::data::localization::{self, Locale};
 use crate::data::payload::StringTable;
 use crate::data::xml::Element;
 
@@ -105,6 +107,8 @@ pub struct Text<'a> {
     /// `tables` holds its first.
     merged: BTreeMap<FourCc, Vec<StringTable<'a>>>,
     strings: Strings,
+    /// External UTF-8 replacements, looked up before either table.
+    locale: Option<Arc<Locale>>,
 }
 
 /// The `<Strings>` files' dictionary: text by key, the id read by
@@ -182,6 +186,12 @@ pub const GMTX: &[u8; 4] = b"GMTX";
 /// What a character is doing, by the code [`crate::data::stat::Stat::Activity`]
 /// holds.
 pub const ACTIVITY: &[u8; 4] = b"AITX";
+
+/// Display names of units and buildings, by descriptor id.
+pub const UNIT_NAMES: &[u8; 4] = b"UNTN";
+
+/// Display names of actions and spells, by descriptor id.
+pub const ACTION_NAMES: &[u8; 4] = b"ACTN";
 
 /// Quest names, keyed by the id `QDEP` writes its rules over.
 const QUEST: &[u8; 4] = b"QUES";
@@ -267,7 +277,37 @@ impl<'a> Text<'a> {
             tables,
             merged,
             strings: Strings::default(),
+            locale: localization::active(),
         }
+    }
+
+    /// The same, with `locale` replacing entries it names.
+    #[must_use]
+    pub fn with_locale(mut self, locale: Option<Arc<Locale>>) -> Self {
+        self.locale = locale;
+        self
+    }
+
+    /// The external locale's replacement at ordinal `index`, without
+    /// consulting the game's tables. For a display name whose original
+    /// is not itself an `STRT` lookup.
+    #[must_use]
+    pub fn external_index(&self, id: &[u8; 4], index: usize) -> Option<&str> {
+        self.locale.as_deref()?.index(id, index)
+    }
+
+    /// The external locale's replacement for four-character `key`, without
+    /// consulting the game's tables.
+    #[must_use]
+    pub fn external_key(&self, id: &[u8; 4], key: FourCc) -> Option<&str> {
+        self.locale.as_deref()?.key(id, key)
+    }
+
+    /// The external locale's goal (`long == false`) or background
+    /// (`long == true`) for quest `key`.
+    #[must_use]
+    pub fn brief(&self, key: &str, long: bool) -> Option<&str> {
+        self.locale.as_deref()?.brief(key, long)
     }
 
     /// The same, with `strings` for what the tables miss.
@@ -283,7 +323,7 @@ impl<'a> Text<'a> {
     }
 
     /// A string-table miss's answer from the dictionary.
-    fn fallback(&self, key: u32) -> Option<Cow<'a, str>> {
+    fn fallback(&self, key: u32) -> Option<Cow<'_, str>> {
         self.strings.get(key).map(|s| Cow::Owned(s.to_owned()))
     }
 
@@ -298,18 +338,20 @@ impl<'a> Text<'a> {
     /// lacks, in archive order (**Inferred**: the game adds them at the
     /// end, strt load).
     #[must_use]
-    pub fn at(&self, id: &[u8; 4], index: usize) -> Option<Cow<'a, str>> {
-        self.row(FourCc::new(id), index)
+    pub fn at(&self, id: &[u8; 4], index: usize) -> Option<Cow<'_, str>> {
+        self.external_index(id, index)
+            .map(Cow::Borrowed)
+            .or_else(|| self.row(FourCc::new(id), index))
     }
 
     /// The string `at` refers to.
     #[must_use]
-    pub fn get(&self, at: Ref) -> Option<Cow<'a, str>> {
-        self.row(at.table, at.index)
+    pub fn get(&self, at: Ref) -> Option<Cow<'_, str>> {
+        self.at(&at.table.0, at.index)
     }
 
     /// Table `id`'s `index`th string, as [`Text::at`] counts.
-    fn row(&self, id: FourCc, index: usize) -> Option<Cow<'a, str>> {
+    fn row(&self, id: FourCc, index: usize) -> Option<Cow<'_, str>> {
         let first = self.tables.get(&id)?;
 
         match (index.checked_sub(first.len()), self.merged.get(&id)) {
@@ -331,7 +373,7 @@ impl<'a> Text<'a> {
     /// The `index`th interface string, from [`GMTX`]; past the table, the
     /// [`Strings`] entry of that number.
     #[must_use]
-    pub fn gmtx(&self, index: usize) -> Option<Cow<'a, str>> {
+    pub fn gmtx(&self, index: usize) -> Option<Cow<'_, str>> {
         self.at(GMTX, index)
             .or_else(|| self.fallback(u32::try_from(index).ok()?))
     }
@@ -339,7 +381,11 @@ impl<'a> Text<'a> {
     /// The string under `key` in an id-keyed table; in a [`MERGED`] one,
     /// the first archive's copy holding it.
     #[must_use]
-    pub fn keyed(&self, id: &[u8; 4], key: FourCc) -> Option<Cow<'a, str>> {
+    pub fn keyed(&self, id: &[u8; 4], key: FourCc) -> Option<Cow<'_, str>> {
+        if let Some(replacement) = self.external_key(id, key) {
+            return Some(Cow::Borrowed(replacement));
+        }
+
         let later = self.merged.get(&FourCc::new(id)).into_iter().flatten();
 
         self.table(id)
@@ -352,7 +398,7 @@ impl<'a> Text<'a> {
     /// [`Strings`] entry of that number (activity text,
     /// text override find code).
     #[must_use]
-    pub fn activity(&self, code: i32) -> Option<Cow<'a, str>> {
+    pub fn activity(&self, code: i32) -> Option<Cow<'_, str>> {
         usize::try_from(code)
             .ok()
             .and_then(|i| self.at(ACTIVITY, i))
@@ -361,7 +407,7 @@ impl<'a> Text<'a> {
 
     /// A quest's name, by the id `QDEP` and a save's `SVGD` both use.
     #[must_use]
-    pub fn quest(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn quest(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(QUEST, id)
     }
 
@@ -370,24 +416,24 @@ impl<'a> Text<'a> {
     /// Prose form of the rule [`crate::data::deps`] parses — see
     /// `the_prose_agrees_with_the_rules_and_names_what_is_never_built`.
     #[must_use]
-    pub fn prerequisite(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn prerequisite(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(PREREQUISITE, id)
     }
 
     /// A freestyle scenario's name, and [`Text::scenario_detail`] its blurb.
     #[must_use]
-    pub fn scenario(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn scenario(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(SCENARIO, id)
     }
 
     #[must_use]
-    pub fn scenario_detail(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn scenario_detail(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(SCENARIO_DETAIL, id)
     }
 
     /// The name of a land.
     #[must_use]
-    pub fn land(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn land(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(LAND, id)
     }
 
@@ -398,7 +444,7 @@ impl<'a> Text<'a> {
     ///
     /// Name, newline, coloured effect; [`spans`] splits, [`plain`] strips.
     #[must_use]
-    pub fn item(&self, index: usize) -> Option<Cow<'a, str>> {
+    pub fn item(&self, index: usize) -> Option<Cow<'_, str>> {
         self.at(ITEM, index)
     }
 
@@ -408,7 +454,7 @@ impl<'a> Text<'a> {
     /// (`a_help_id_resolves_to_its_topic`). Not keyed, the [`Strings`]
     /// entry of the id's word: a mod's `HelpID` that keys no topic.
     #[must_use]
-    pub fn help(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn help(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(HELP, id).or_else(|| self.fallback(id.word()))
     }
 
@@ -416,12 +462,12 @@ impl<'a> Text<'a> {
     ///
     /// Keyed by the `RGS_SpecialEvent` slot code, `NONE` included.
     #[must_use]
-    pub fn event(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn event(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(EVENT, id)
     }
 
     #[must_use]
-    pub fn event_detail(&self, id: FourCc) -> Option<Cow<'a, str>> {
+    pub fn event_detail(&self, id: FourCc) -> Option<Cow<'_, str>> {
         self.keyed(EVENT_DETAIL, id)
     }
 
@@ -449,8 +495,11 @@ pub struct Span<'a> {
 /// Colour marker byte, followed by six hex digits.
 const MARK: u8 = 0x01;
 
-/// Colour marker length, byte included.
-const MARK_LEN: usize = 7;
+/// The readable external-text form of [`MARK`], followed by six hex digits.
+pub const COLOUR_PREFIX: &str = "|c";
+
+/// Hex digits in an inline colour marker.
+const COLOUR_DIGITS: usize = 6;
 
 /// The tag names that set the text's colour (`"color"`, `"fcolor"`),
 /// case folded.
@@ -485,10 +534,36 @@ pub const NAMED_COLOURS: [(&str, u32); 12] = [
     ("orange", 0x00ff_9d00),
 ];
 
+/// Whether `c` is a CJK character that can start a wrapped line on its
+/// own: a Han ideograph, kana, Hangul syllable or Chinese punctuation.
+///
+/// Chinese has no spaces between words, so these are the characters a
+/// line may break at. A run of other characters (an English word, a
+/// number) stays together.
+#[must_use]
+pub const fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x2FDF
+            | 0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3100..=0x312F
+            | 0x31A0..=0x31BF
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+    )
+}
+
 /// What a marker or tag does to the colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Change {
-    /// A `0x01` marker: the colour, no push.
+    /// A `0x01` or `|c` marker: the colour, no push.
     Mark([u8; 3]),
     /// `[color:V]`: V pushed.
     Open(u32),
@@ -498,15 +573,17 @@ enum Change {
     Back,
 }
 
-/// Splits a string into coloured runs, its markup dropped: `0x01`
-/// markers and colour tags, as text markup tag reads them (the
+/// Splits a string into coloured runs, its markup dropped: `0x01` or
+/// `|c` markers and colour tags, as text markup tag reads them (the
 /// module's [Markup](crate::data::text#markup)).
 ///
 /// The `STRT` tables' only markup is `0x01` and six ASCII hex digits, an
 /// RGB colour until the next marker. **Corpus**: 422 of 422 across every
 /// `STRT` in both datasets; the only other control bytes are `\n` and
-/// `\r`. Tested by `the_only_markup_in_the_games_text_is_a_colour`. A
-/// marker without its six digits ends the scan here.
+/// `\r`. Tested by `the_only_markup_in_the_games_text_is_a_colour`.
+/// External UTF-8 text may write the same marker readably as `|c`, as
+/// the old string editor's PO export did. A `0x01` marker without its
+/// six digits ends the scan here; an incomplete `|c` is literal text.
 ///
 /// Tags come from XML strings and scripts: "\[color:7070ff]Living in
 /// the...[/color]". A tag's colour is drawn as its low three bytes.
@@ -565,18 +642,34 @@ pub fn spans(text: &str) -> impl Iterator<Item = Span<'_>> {
 }
 
 /// Where in `text` the next marker or tag is, and its length and
-/// change; `None` at the end, or at a marker without its colour.
+/// change; `None` at the end, or at a `0x01` marker without its colour.
 fn next_change(text: &str) -> (usize, Option<(usize, Change)>) {
     let mut from = 0;
 
     loop {
-        let Some(at) = text[from..].find([MARK as char, '[']).map(|i| from + i) else {
+        let Some(at) = text[from..]
+            .find([MARK as char, '|', '['])
+            .map(|i| from + i)
+        else {
             return (text.len(), None);
         };
         let tail = &text[at..];
 
         if tail.as_bytes()[0] == MARK {
-            return (at, parse_colour(tail).map(|c| (MARK_LEN, Change::Mark(c))));
+            return (
+                at,
+                inline_colour(tail).map(|(c, used)| (used, Change::Mark(c))),
+            );
+        }
+
+        if tail.starts_with(COLOUR_PREFIX) {
+            if let Some((c, used)) = inline_colour(tail) {
+                return (at, Some((used, Change::Mark(c))));
+            }
+
+            // An incomplete |c is an ordinary pair of characters.
+            from = at + 1;
+            continue;
         }
 
         match tag(tail) {
@@ -759,13 +852,20 @@ pub fn unescaped(text: &str) -> String {
     out
 }
 
-/// Colour of a well-formed marker at the start of `text`.
-fn parse_colour(text: &str) -> Option<[u8; 3]> {
-    let digits = text.strip_prefix(MARK as char)?.get(..6)?;
+/// Colour and length of a well-formed marker at the start of `text`.
+fn inline_colour(text: &str) -> Option<([u8; 3], usize)> {
+    let (digits, prefix_len) = text
+        .strip_prefix(MARK as char)
+        .map(|rest| (rest, 1))
+        .or_else(|| {
+            text.strip_prefix(COLOUR_PREFIX)
+                .map(|rest| (rest, COLOUR_PREFIX.len()))
+        })?;
+    let digits = digits.get(..COLOUR_DIGITS)?;
 
     let pair = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
 
-    Some([pair(0)?, pair(2)?, pair(4)?])
+    Some(([pair(0)?, pair(2)?, pair(4)?], prefix_len + COLOUR_DIGITS))
 }
 
 /// One `sprintf` argument.
@@ -857,6 +957,76 @@ pub fn printf(format: &str, args: &[Arg<'_>]) -> String {
 mod tests {
     use super::*;
 
+    /// A keyed table with one English string under `key`.
+    fn one_string(key: u32, text: &str) -> StringTable<'static> {
+        let mut bytes = vec![1, 0, 0, 2];
+        bytes.extend_from_slice(&8_u32.to_le_bytes());
+        bytes.extend_from_slice(&key.to_le_bytes());
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.push(0);
+
+        StringTable::parse(Box::leak(bytes.into_boxed_slice())).expect("a string table")
+    }
+
+    /// External text comes before the game's table; a missing entry keeps
+    /// the table's value.
+    #[test]
+    fn a_locale_replaces_table_text_and_falls_back() {
+        let mut locale = Locale::default();
+        locale
+            .add_file(FourCc::new(b"GMTX"), "0 = \"中文%s\"\n")
+            .expect("a locale table");
+        locale
+            .add_file(FourCc::new(b"QUES"), "QU06 = \"清算之日\"\n")
+            .expect("a locale table");
+
+        let text = Text {
+            tables: BTreeMap::from([
+                (FourCc::new(b"GMTX"), one_string(0, "English")),
+                (
+                    FourCc::new(b"QUES"),
+                    one_string(u32::from_le_bytes(*b"QU06"), "English"),
+                ),
+            ]),
+            locale: Some(Arc::new(locale)),
+            ..Text::default()
+        };
+
+        assert_eq!(text.gmtx(0).as_deref(), Some("中文%s"));
+        assert_eq!(text.get(Ref::gmtx(0)).as_deref(), Some("中文%s"));
+        assert_eq!(
+            text.external_key(b"QUES", FourCc::new(b"QU06")),
+            Some("清算之日")
+        );
+        assert_eq!(text.external_key(b"GMTX", FourCc::new(b"\0\0\0\0")), None);
+        assert_eq!(
+            text.quest(FourCc::new(b"QU06")).as_deref(),
+            Some("清算之日")
+        );
+        assert_eq!(text.gmtx(1), None, "no original table value");
+    }
+
+    /// With no locale, the table is read as before.
+    #[test]
+    fn a_text_without_a_locale_uses_its_tables() {
+        let text = Text {
+            tables: BTreeMap::from([(FourCc::new(b"GMTX"), one_string(0, "English"))]),
+            ..Text::default()
+        };
+
+        assert_eq!(text.gmtx(0).as_deref(), Some("English"));
+    }
+
+    #[test]
+    fn cjk_characters_are_words_and_latin_letters_are_not() {
+        for c in ['中', '文', '、', '。', 'あ', '한'] {
+            assert!(is_cjk(c), "{c:?}");
+        }
+        for c in ['A', 'é', '1', ' ', '—'] {
+            assert!(!is_cjk(c), "{c:?}");
+        }
+    }
+
     /// English kept, by `Language` or `lang`; a later file's key wins;
     /// a number keys as the number, a name as its CRC; the text stored
     /// unescaped.
@@ -922,6 +1092,22 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// The PO catalogs spell the same colour marker `|cRRGGBB`.
+    #[test]
+    fn a_readable_colour_marker_has_the_same_colour() {
+        assert_eq!(
+            runs("plain |cFFDDAAgold|cFFFFFFwhite"),
+            [
+                (None, "plain "),
+                (Some([0xFF, 0xDD, 0xAA]), "gold"),
+                (Some([0xFF, 0xFF, 0xFF]), "white")
+            ]
+        );
+        assert_eq!(plain("|cFFDDAAgold"), "gold");
+        assert_eq!(runs("a |cshort b"), [(None, "a |cshort b")]);
+        assert_eq!(runs("a |zzFFDDAA b"), [(None, "a |zzFFDDAA b")]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub(crate) mod builtin;
 pub(crate) mod compiled;
 pub(crate) mod config;
 pub(crate) mod env;
+pub(crate) mod localization;
 pub(crate) mod log;
 pub(crate) mod lore;
 pub(crate) mod mod_hash;
