@@ -112,11 +112,11 @@ pub fn colour(palette: &Palette, rgb: u32) -> Rgb {
 /// A unit's title, panel name with flags bit 0: a building's chain's
 /// first, else its own; empty where a descriptor will not parse, as
 /// [`portrait::own_name`].
-fn title(catalogue: &Catalogue<'_>, code: FourCc) -> String {
+fn title(catalogue: &Catalogue<'_>, text: &Text<'_>, code: FourCc) -> String {
     let unit = Unit::descriptor(catalogue, code).and_then(Result::ok);
     let root = |u: &desc::Unit<'_>| match u.building() {
-        Some(_) => portrait::root(catalogue, u).ok(),
-        None => Some(u.head.title().into_owned()),
+        Some(_) => portrait::root(catalogue, text, u).ok(),
+        None => Some(portrait::unit_title(text, u)),
     };
 
     unit.as_ref().and_then(root).unwrap_or_default()
@@ -128,7 +128,7 @@ fn title(catalogue: &Catalogue<'_>, code: FourCc) -> String {
 /// override (text override has, unread) applies.
 #[must_use]
 pub fn script_name(catalogue: &Catalogue<'_>, text: &Text<'_>, who: &Who) -> String {
-    let title = title(catalogue, who.code);
+    let title = title(catalogue, text, who.code);
     let own = portrait::own_name(catalogue, text, who);
     let named = if own.is_empty() { title.clone() } else { own };
 
@@ -152,7 +152,7 @@ pub fn text(catalogue: &Catalogue<'_>, text: &Text<'_>, said: &Said) -> Option<S
         chat::Line::Recruited(code) => {
             let title = Unit::find(catalogue, *code)
                 .and_then(Result::ok)
-                .map_or_default(|u| u.desc.head.title().into_owned());
+                .map_or_default(|u| portrait::unit_title(text, &u.desc));
 
             gmtx(RECRUITED).map(|f| printf(&f, &[(&title).into()]))
         }

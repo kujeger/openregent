@@ -45,7 +45,7 @@ impl Enchantment {
             .or_else(|| {
                 Unit::descriptor(catalogue, self.code)
                     .and_then(Result::ok)
-                    .map(|unit| unit.head.title().into_owned())
+                    .map(|unit| super::unit_title(text, &unit))
             })
             .unwrap_or_else(|| self.code.to_string())
     }

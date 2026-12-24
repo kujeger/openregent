@@ -187,6 +187,12 @@ pub const GMTX: &[u8; 4] = b"GMTX";
 /// holds.
 pub const ACTIVITY: &[u8; 4] = b"AITX";
 
+/// Display names of units and buildings, by descriptor id.
+pub const UNIT_NAMES: &[u8; 4] = b"UNTN";
+
+/// Display names of actions and spells, by descriptor id.
+pub const ACTION_NAMES: &[u8; 4] = b"ACTN";
+
 /// Quest names, keyed by the id `QDEP` writes its rules over.
 const QUEST: &[u8; 4] = b"QUES";
 
@@ -282,6 +288,21 @@ impl<'a> Text<'a> {
         self
     }
 
+    /// The external locale's replacement at ordinal `index`, without
+    /// consulting the game's tables. For a display name whose original
+    /// is not itself an `STRT` lookup.
+    #[must_use]
+    pub fn external_index(&self, id: &[u8; 4], index: usize) -> Option<&str> {
+        self.locale.as_deref()?.index(id, index)
+    }
+
+    /// The external locale's replacement for four-character `key`, without
+    /// consulting the game's tables.
+    #[must_use]
+    pub fn external_key(&self, id: &[u8; 4], key: FourCc) -> Option<&str> {
+        self.locale.as_deref()?.key(id, key)
+    }
+
     /// The same, with `strings` for what the tables miss.
     #[must_use]
     pub fn with_strings(self, strings: Strings) -> Self {
@@ -311,9 +332,7 @@ impl<'a> Text<'a> {
     /// end, strt load).
     #[must_use]
     pub fn at(&self, id: &[u8; 4], index: usize) -> Option<Cow<'_, str>> {
-        self.locale
-            .as_deref()
-            .and_then(|locale| locale.index(id, index))
+        self.external_index(id, index)
             .map(Cow::Borrowed)
             .or_else(|| self.row(FourCc::new(id), index))
     }
@@ -356,11 +375,7 @@ impl<'a> Text<'a> {
     /// the first archive's copy holding it.
     #[must_use]
     pub fn keyed(&self, id: &[u8; 4], key: FourCc) -> Option<Cow<'_, str>> {
-        if let Some(replacement) = self
-            .locale
-            .as_deref()
-            .and_then(|locale| locale.key(id, key))
-        {
+        if let Some(replacement) = self.external_key(id, key) {
             return Some(Cow::Borrowed(replacement));
         }
 
@@ -473,8 +488,11 @@ pub struct Span<'a> {
 /// Colour marker byte, followed by six hex digits.
 const MARK: u8 = 0x01;
 
-/// Colour marker length, byte included.
-const MARK_LEN: usize = 7;
+/// The readable external-text form of [`MARK`], followed by six hex digits.
+pub const COLOUR_PREFIX: &str = "|c";
+
+/// Hex digits in an inline colour marker.
+const COLOUR_DIGITS: usize = 6;
 
 /// The tag names that set the text's colour (`"color"`, `"fcolor"`),
 /// case folded.
@@ -538,7 +556,7 @@ pub const fn is_cjk(c: char) -> bool {
 /// What a marker or tag does to the colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Change {
-    /// A `0x01` marker: the colour, no push.
+    /// A `0x01` or `|c` marker: the colour, no push.
     Mark([u8; 3]),
     /// `[color:V]`: V pushed.
     Open(u32),
@@ -548,15 +566,17 @@ enum Change {
     Back,
 }
 
-/// Splits a string into coloured runs, its markup dropped: `0x01`
-/// markers and colour tags, as text markup tag reads them (the
+/// Splits a string into coloured runs, its markup dropped: `0x01` or
+/// `|c` markers and colour tags, as text markup tag reads them (the
 /// module's [Markup](crate::data::text#markup)).
 ///
 /// The `STRT` tables' only markup is `0x01` and six ASCII hex digits, an
 /// RGB colour until the next marker. **Corpus**: 422 of 422 across every
 /// `STRT` in both datasets; the only other control bytes are `\n` and
-/// `\r`. Tested by `the_only_markup_in_the_games_text_is_a_colour`. A
-/// marker without its six digits ends the scan here.
+/// `\r`. Tested by `the_only_markup_in_the_games_text_is_a_colour`.
+/// External UTF-8 text may write the same marker readably as `|c`, as
+/// the old string editor's PO export did. A `0x01` marker without its
+/// six digits ends the scan here; an incomplete `|c` is literal text.
 ///
 /// Tags come from XML strings and scripts: "\[color:7070ff]Living in
 /// the...[/color]". A tag's colour is drawn as its low three bytes.
@@ -615,18 +635,34 @@ pub fn spans(text: &str) -> impl Iterator<Item = Span<'_>> {
 }
 
 /// Where in `text` the next marker or tag is, and its length and
-/// change; `None` at the end, or at a marker without its colour.
+/// change; `None` at the end, or at a `0x01` marker without its colour.
 fn next_change(text: &str) -> (usize, Option<(usize, Change)>) {
     let mut from = 0;
 
     loop {
-        let Some(at) = text[from..].find([MARK as char, '[']).map(|i| from + i) else {
+        let Some(at) = text[from..]
+            .find([MARK as char, '|', '['])
+            .map(|i| from + i)
+        else {
             return (text.len(), None);
         };
         let tail = &text[at..];
 
         if tail.as_bytes()[0] == MARK {
-            return (at, parse_colour(tail).map(|c| (MARK_LEN, Change::Mark(c))));
+            return (
+                at,
+                inline_colour(tail).map(|(c, used)| (used, Change::Mark(c))),
+            );
+        }
+
+        if tail.starts_with(COLOUR_PREFIX) {
+            if let Some((c, used)) = inline_colour(tail) {
+                return (at, Some((used, Change::Mark(c))));
+            }
+
+            // An incomplete |c is an ordinary pair of characters.
+            from = at + 1;
+            continue;
         }
 
         match tag(tail) {
@@ -809,13 +845,20 @@ pub fn unescaped(text: &str) -> String {
     out
 }
 
-/// Colour of a well-formed marker at the start of `text`.
-fn parse_colour(text: &str) -> Option<[u8; 3]> {
-    let digits = text.strip_prefix(MARK as char)?.get(..6)?;
+/// Colour and length of a well-formed marker at the start of `text`.
+fn inline_colour(text: &str) -> Option<([u8; 3], usize)> {
+    let (digits, prefix_len) = text
+        .strip_prefix(MARK as char)
+        .map(|rest| (rest, 1))
+        .or_else(|| {
+            text.strip_prefix(COLOUR_PREFIX)
+                .map(|rest| (rest, COLOUR_PREFIX.len()))
+        })?;
+    let digits = digits.get(..COLOUR_DIGITS)?;
 
     let pair = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
 
-    Some([pair(0)?, pair(2)?, pair(4)?])
+    Some(([pair(0)?, pair(2)?, pair(4)?], prefix_len + COLOUR_DIGITS))
 }
 
 /// One `sprintf` argument.
@@ -944,6 +987,11 @@ mod tests {
 
         assert_eq!(text.gmtx(0).as_deref(), Some("中文%s"));
         assert_eq!(
+            text.external_key(b"QUES", FourCc::new(b"QU06")),
+            Some("清算之日")
+        );
+        assert_eq!(text.external_key(b"GMTX", FourCc::new(b"\0\0\0\0")), None);
+        assert_eq!(
             text.quest(FourCc::new(b"QU06")).as_deref(),
             Some("清算之日")
         );
@@ -1036,6 +1084,22 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// The PO catalogs spell the same colour marker `|cRRGGBB`.
+    #[test]
+    fn a_readable_colour_marker_has_the_same_colour() {
+        assert_eq!(
+            runs("plain |cFFDDAAgold|cFFFFFFwhite"),
+            [
+                (None, "plain "),
+                (Some([0xFF, 0xDD, 0xAA]), "gold"),
+                (Some([0xFF, 0xFF, 0xFF]), "white")
+            ]
+        );
+        assert_eq!(plain("|cFFDDAAgold"), "gold");
+        assert_eq!(runs("a |cshort b"), [(None, "a |cshort b")]);
+        assert_eq!(runs("a |zzFFDDAA b"), [(None, "a |zzFFDDAA b")]);
     }
 
     #[test]

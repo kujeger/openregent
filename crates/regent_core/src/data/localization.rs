@@ -1,23 +1,35 @@
 //! External UTF-8 text, laid over the game's own `STRT` tables.
 //!
-//! A directory holds one TOML file per table, its name the table's four
-//! characters (`GMTX.toml`, `QUES.toml`). A top-level key is either a
-//! decimal index (`5`) or a four-character key (`QU06`, `h001`); the value
-//! is the replacement string. Files are read in name order, so a later
-//! value replaces an earlier one.
+//! A directory holds one folder per CAM archive, named as the archive
+//! (`textdata.cam/`, `mx_textdata.cam/`), and inside it one TOML file per
+//! table, its name the table's four characters (`GMTX.toml`,
+//! `QUES.toml`). A top-level key is either a decimal index (`5`) or a
+//! four-character key (`QU06`, `h001`); the value is the replacement
+//! string.
 //!
 //! ```text
-//! # GMTX.toml
+//! # textdata.cam/GMTX.toml
 //! 5 = " (%d of %d hp, %d 金币)"
 //! 10 = "已征募：%s"
 //!
-//! # QUES.toml
+//! # mx_gpltext.cam/QUES.toml
 //! QU06 = "清算之日"
 //! ```
 //!
 //! The text is UTF-8 and may use TOML escapes and multiline strings.
 //! Existing markup is kept as it was: `\u0001RRGGBB`, line breaks, and
-//! `%s` / `%d` conversions. The original tables are not changed.
+//! `%s` / `%d` conversions. External text may write the colour marker as
+//! `|cRRGGBB`. The original tables are not changed.
+//!
+//! Files are read in archive order: base archives, then those starting
+//! `mx_`, each in name order. A later file replaces an earlier value for
+//! the same table and key. TOML files directly in the directory are
+//! accepted as a flat locale, before the archive folders.
+//!
+//! An `openregent.cam/ui.toml` holds OpenRegent's own interface strings:
+//! top-level keys are the English text shown in code and values their
+//! translations. The font renderer asks for these before drawing a
+//! complete string.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,10 +51,12 @@ enum Entry {
 #[derive(Debug, Clone, Default)]
 pub struct Locale {
     entries: HashMap<(FourCc, Entry), Box<str>>,
+    ui: HashMap<Box<str>, Box<str>>,
 }
 
 impl Locale {
-    /// Read every `*.toml` file directly in `directory`.
+    /// Read every `*.toml` file in `directory` and one level of folders
+    /// below it.
     ///
     /// # Errors
     ///
@@ -51,21 +65,56 @@ impl Locale {
     /// not a string or has neither a decimal index nor a four-character
     /// key.
     pub fn read_dir(directory: &Path) -> Result<Locale, String> {
-        let mut paths: Vec<_> = std::fs::read_dir(directory)
-            .map_err(|e| format!("{}: {e}", directory.display()))?
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
+        fn toml(path: &Path) -> bool {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+        }
 
-                (path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("toml")))
-                .then_some(path)
-            })
-            .collect();
+        let entries =
+            std::fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
+        let mut paths = Vec::new();
 
-        paths.sort();
+        for entry in entries.flatten() {
+            let path = entry.path();
+
+            if toml(&path) {
+                paths.push(path);
+            } else if path.is_dir() {
+                for entry in std::fs::read_dir(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .flatten()
+                {
+                    let file = entry.path();
+
+                    if toml(&file) {
+                        paths.push(file);
+                    }
+                }
+            }
+        }
+
+        paths.sort_by_key(|path| {
+            let relative = path.strip_prefix(directory).unwrap_or(path);
+            let mut parts = relative.components();
+            let first = parts
+                .next()
+                .map(|p| p.as_os_str().to_string_lossy().into_owned());
+            let nested = parts.next().is_some();
+            let folder = if nested {
+                first.unwrap_or_default()
+            } else {
+                String::new()
+            };
+
+            (
+                folder.starts_with("mx_"),
+                folder.to_ascii_lowercase(),
+                relative.to_string_lossy().to_ascii_lowercase(),
+            )
+        });
 
         let mut locale = Locale::default();
 
@@ -74,11 +123,20 @@ impl Locale {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| format!("{}: the table id is not UTF-8", path.display()))?;
+
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+
+            if stem.eq_ignore_ascii_case("ui") {
+                locale
+                    .add_ui_file(&text)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                continue;
+            }
+
             let table = FourCc::new(&stem.as_bytes().try_into().map_err(|_| {
                 format!("{}: the table id is not four ASCII bytes", path.display())
             })?);
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 
             locale
                 .add_file(table, &text)
@@ -122,6 +180,27 @@ impl Locale {
         Ok(())
     }
 
+    /// Add OpenRegent's own English-to-local text entries.
+    ///
+    /// # Errors
+    ///
+    /// A malformed file, or a top-level value that is not a string.
+    pub fn add_ui_file(&mut self, text: &str) -> Result<(), String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let values: Table = toml::from_str(text).map_err(|e| e.to_string())?;
+
+        for (source, value) in values {
+            let Value::String(translation) = value else {
+                return Err(format!("UI entry {source:?} is not a string"));
+            };
+
+            self.ui
+                .insert(source.into_boxed_str(), translation.into_boxed_str());
+        }
+
+        Ok(())
+    }
+
     /// The replacement for table `table`'s ordinal `index`.
     #[must_use]
     pub fn index(&self, table: &[u8; 4], index: usize) -> Option<&str> {
@@ -136,6 +215,12 @@ impl Locale {
         self.entries
             .get(&(FourCc(*table), Entry::Key(key)))
             .map(Box::as_ref)
+    }
+
+    /// The local text for one of OpenRegent's own interface strings.
+    #[must_use]
+    pub fn ui(&self, source: &str) -> Option<&str> {
+        self.ui.get(source).map(Box::as_ref)
     }
 
     /// Number of replacement strings held.
@@ -166,6 +251,12 @@ pub fn install(locale: Arc<Locale>) -> Result<(), Arc<Locale>> {
 #[must_use]
 pub fn active() -> Option<Arc<Locale>> {
     ACTIVE.get().cloned()
+}
+
+/// Locate a complete OpenRegent interface string in the process locale.
+#[must_use]
+pub fn ui_text(source: &str) -> Option<&'static str> {
+    ACTIVE.get()?.ui(source)
 }
 
 #[cfg(test)]
@@ -248,5 +339,50 @@ mod tests {
         assert_eq!(locale.len(), 1);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Archive folders group their tables, and expansion archives load
+    /// after the base game's whatever their names sort like.
+    #[test]
+    fn archive_folders_are_read_base_then_expansion() {
+        let dir = scratch("archive-folders");
+        std::fs::create_dir_all(dir.join("textdata.cam")).expect("a base archive");
+        std::fs::create_dir_all(dir.join("mx_gpltext.cam")).expect("an expansion archive");
+        std::fs::create_dir_all(dir.join("mx_textdata.cam")).expect("an expansion archive");
+        std::fs::write(
+            dir.join("textdata.cam/GMTX.toml"),
+            "0 = \"基础\"\n1 = \"保留\"\n",
+        )
+        .expect("base text");
+        std::fs::write(dir.join("mx_textdata.cam/GMTX.toml"), "0 = \"资料片\"\n")
+            .expect("expansion text");
+        std::fs::write(dir.join("mx_gpltext.cam/QUES.toml"), "QU06 = \"清算日\"\n")
+            .expect("a keyed table");
+        std::fs::create_dir_all(dir.join("openregent.cam")).expect("the interface folder");
+        std::fs::write(
+            dir.join("openregent.cam/ui.toml"),
+            "\"Adjust Settings\" = \"调整设置\"\n",
+        )
+        .expect("interface text");
+
+        let locale = Locale::read_dir(&dir).expect("a locale");
+
+        assert_eq!(locale.index(b"GMTX", 0), Some("资料片"));
+        assert_eq!(locale.index(b"GMTX", 1), Some("保留"));
+        assert_eq!(locale.key(b"QUES", FourCc::new(b"QU06")), Some("清算日"));
+        assert_eq!(locale.ui("Adjust Settings"), Some("调整设置"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_ui_file_replaces_whole_interface_strings() {
+        let mut locale = Locale::default();
+        locale
+            .add_ui_file("\"MAIN MENU\" = \"主菜单\"\n\"BOOK OF LORE\" = \"知识之书\"\n")
+            .expect("ui text");
+
+        assert_eq!(locale.ui("MAIN MENU"), Some("主菜单"));
+        assert_eq!(locale.ui("BOOK OF LORE"), Some("知识之书"));
+        assert_eq!(locale.ui("MENU"), None);
     }
 }

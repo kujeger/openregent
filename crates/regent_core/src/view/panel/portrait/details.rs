@@ -64,7 +64,7 @@ use crate::data::desc::{self, User};
 use crate::data::desc::{Action, Part};
 use crate::data::fourcc::FourCc;
 use crate::data::smnu::{self, Panel};
-use crate::data::text::{self, Ref, Text};
+use crate::data::text::{self, ACTION_NAMES, Ref, Text};
 use crate::sim::world::{self, Piece, World, message::MESSAGE, players::INVENTORY};
 
 use super::enchant::{self, Enchantment};
@@ -706,10 +706,14 @@ pub fn grave_row(
         .map(|s| text::plain(&text::printf(&s, &[(&name).into(), grave.level.into()])).into_owned())
 }
 
-/// A spell's title: its `DACT`'s `HEAD`, which `HeroSpellsController` lists.
+/// A spell's title: the external localisation's `ACTN` entry where present,
+/// else its `DACT`'s `HEAD`, which `HeroSpellsController` lists.
 #[must_use]
-pub fn spell_title(catalogue: &Catalogue<'_>, code: FourCc) -> Option<String> {
-    with_action(catalogue, code, |a| a.head.title().into_owned())
+pub fn spell_title(catalogue: &Catalogue<'_>, text: &Text<'_>, code: FourCc) -> Option<String> {
+    with_action(catalogue, code, |action| {
+        text.external_key(ACTION_NAMES, action.head.id)
+            .map_or_else(|| action.head.title().into_owned(), str::to_owned)
+    })
 }
 
 /// An item key's text, item name: `INV:n` is `QITM[n]`; a
@@ -729,13 +733,9 @@ pub fn item_name<'a>(
         let title = unit
             .character()
             .filter(|c| c.has(desc::CharacterFlag::IsInventoryItem))
-            .map(|_| unit.head.title())?;
+            .map(|_| super::unit_title(text, &unit))?;
 
-        Some(Cow::Owned(
-            text.strings()
-                .of(&title)
-                .map_or_else(|| title.into_owned(), str::to_owned),
-        ))
+        Some(Cow::Owned(title))
     };
 
     if [a, b, c] == INVENTORY {
