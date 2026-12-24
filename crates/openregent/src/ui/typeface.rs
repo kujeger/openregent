@@ -6,15 +6,15 @@
 //!  first pass ──follow──> ctx.set_fonts ──next pass──> Inknut loaded
 //!                                                      │
 //!  metrics() <── which one is loaded ──────────────────┘
-//!  proportional family:  Inknut latin ─> Inknut latin-ext ─> egui's fonts
+//!  proportional family:  user font, if any ─> Inknut latin ─>
+//!                        Inknut latin-ext ─> egui's fonts
 //! ```
 //!
 //! Text sized to the original's fonts asks [`metrics`] for the loaded
 //! face's proportions: egui's until Inknut loads, on the first pass.
 //! Tests draw in Inknut ([`context`]).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
 use bevy_egui::egui::{self, FontData, FontDefinitions, FontFamily};
@@ -40,6 +40,8 @@ pub const LICENCES: &str = concat!(
 /// The fonts' names in egui's definitions.
 const LATIN: &str = "inknut-latin";
 const LATIN_EXT: &str = "inknut-latin-ext";
+/// The configured font's name in egui's definitions.
+const CUSTOM: &str = "configured-font";
 
 /// A face's proportions, per point of size. Checked against egui by
 /// `the_metrics_hold`.
@@ -78,17 +80,20 @@ pub const INKNUT: Metrics = Metrics {
     digit: 0.90,
 };
 
-/// Whether Inknut is loaded: what [`metrics`] answers by.
-static INKNUT_LOADED: AtomicBool = AtomicBool::new(false);
+/// The loaded face's metrics, once its fonts are in use.
+static LOADED_METRICS: OnceLock<Metrics> = OnceLock::new();
+
+/// A user-selected font, read once before the fonts are set.
+static CUSTOM_FONT: OnceLock<Arc<[u8]>> = OnceLock::new();
 
 /// The loaded face's proportions. A test's are Inknut's: its context
 /// has Inknut loaded ([`context`]).
 #[must_use]
 pub fn metrics() -> Metrics {
-    if cfg!(test) || INKNUT_LOADED.load(Ordering::Relaxed) {
+    if cfg!(test) {
         INKNUT
     } else {
-        EGUI
+        LOADED_METRICS.get().copied().unwrap_or(EGUI)
     }
 }
 
@@ -133,10 +138,22 @@ pub fn edit_room(ctx: &egui::Context, font: &egui::FontId, rect: egui::Rect) -> 
     rect.expand2(egui::vec2(0.0, ((row - rect.height()) / 2.0).max(0.0)))
 }
 
-/// egui's definitions with Inknut first in the proportional family,
-/// egui's own after it for what Inknut lacks.
+/// Use `bytes` as the first proportional face. It is a TTF or another
+/// face egui reads; scripts it lacks fall through to Inknut and then
+/// egui's own fonts. Only the first configured font takes effect.
+pub fn set_font(bytes: Vec<u8>) {
+    let _ = CUSTOM_FONT.set(Arc::from(bytes));
+}
+
+/// egui's definitions with the configured font, if any, then Inknut in
+/// the proportional family, and egui's own after both for what they lack.
 #[must_use]
 pub fn definitions() -> FontDefinitions {
+    definitions_with(CUSTOM_FONT.get().map(Arc::as_ref))
+}
+
+/// [`definitions`] with `custom` as the first proportional face.
+fn definitions_with(custom: Option<&[u8]>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     for (name, bytes) in [(LATIN, INKNUT_LATIN), (LATIN_EXT, INKNUT_LATIN_EXT)] {
@@ -145,11 +162,20 @@ pub fn definitions() -> FontDefinitions {
             .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     }
 
+    let mut family = vec![LATIN.to_owned(), LATIN_EXT.to_owned()];
+
+    if let Some(bytes) = custom {
+        fonts
+            .font_data
+            .insert(CUSTOM.to_owned(), Arc::new(FontData::from_owned(bytes.to_vec())));
+        family.insert(0, CUSTOM.to_owned());
+    }
+
     fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .splice(0..0, [LATIN.to_owned(), LATIN_EXT.to_owned()]);
+        .splice(0..0, family);
 
     fonts
 }
@@ -159,15 +185,88 @@ fn loaded(fonts: &FontDefinitions) -> bool {
     fonts.font_data.contains_key(LATIN)
 }
 
-/// Inknut loaded, and [`metrics`] set by whether it is now.
+/// egui's default font's visual span, per point. The loaded face's row
+/// adds the same share of room around its own span as egui's does.
+fn default_span() -> f32 {
+    static SPAN: OnceLock<f32> = OnceLock::new();
+
+    *SPAN.get_or_init(|| {
+        let ctx = egui::Context::default();
+        let mut span = None;
+        let mut done = ctx.run_ui(egui::RawInput::default(), |ui| {
+            span = Some(ui.ctx().fonts_mut(measured_span));
+        });
+        done.textures_delta.clear();
+        span.expect("one font pass")
+    })
+}
+
+/// `d`'s top to `p`'s bottom, at 100 points.
+fn measured_span(f: &mut egui::epaint::text::FontsView<'_>) -> f32 {
+    let id = egui::FontId::proportional(100.0);
+    let d = f.layout_no_wrap("d".to_owned(), id.clone(), egui::Color32::WHITE);
+    let p = f.layout_no_wrap("p".to_owned(), id, egui::Color32::WHITE);
+    let rect = |g: &egui::Galley| {
+        let glyph = g.rows[0].row.glyphs[0];
+        egui::Rect::from_min_size(glyph.uv_rect.offset.to_pos2(), glyph.uv_rect.size)
+    };
+
+    (rect(&p).max.y - rect(&d).min.y) / 100.0
+}
+
+/// The loaded face's proportions, from egui's layout of its glyphs.
+fn measurements(ctx: &egui::Context) -> Metrics {
+    let sample = crate::menu::font::SAMPLE;
+    let id = egui::FontId::proportional(100.0);
+    let at = ctx.fonts_mut(|f| {
+        let sample = f
+            .layout_no_wrap(sample.to_owned(), id.clone(), egui::Color32::WHITE)
+            .size()
+            .x;
+        let mut glyph = |text: &str| {
+            let g = f.layout_no_wrap(text.to_owned(), id.clone(), egui::Color32::WHITE);
+            let glyph = g.rows[0].row.glyphs[0];
+            (
+                egui::Rect::from_min_size(glyph.uv_rect.offset.to_pos2(), glyph.uv_rect.size),
+                glyph.font_ascent,
+            )
+        };
+        let (cap, _) = glyph("H");
+        let (digit, _) = glyph("8");
+        let (_, ascent) = glyph("H");
+
+        (
+            sample / 100.0,
+            measured_span(f),
+            cap.height() / 100.0,
+            ascent / 100.0,
+            digit.height() / 100.0,
+        )
+    });
+
+    Metrics {
+        sample: at.0,
+        row: at.1 * EGUI.row / default_span(),
+        cap: at.2,
+        ascent: at.3,
+        digit: at.4,
+    }
+}
+
+/// Inknut loaded, and [`metrics`] set to the loaded face's proportions.
 fn follow(mut contexts: EguiContexts) -> Result {
     let ctx = contexts.ctx_mut()?;
     let now = ctx.fonts(|f| loaded(f.definitions()));
 
-    INKNUT_LOADED.store(now, Ordering::Relaxed);
-
     if !now {
         ctx.set_fonts(definitions());
+    } else if LOADED_METRICS.get().is_none() {
+        let measured = if CUSTOM_FONT.get().is_some() {
+            measurements(&ctx)
+        } else {
+            INKNUT
+        };
+        let _ = LOADED_METRICS.set(measured);
     }
 
     Ok(())
@@ -287,6 +386,37 @@ mod tests {
     fn the_definitions_load_inknut() {
         assert!(loaded(&definitions()));
         assert!(!loaded(&FontDefinitions::default()));
+    }
+
+    /// A configured font leads the proportional family, with Inknut
+    /// still behind it for scripts it lacks.
+    #[test]
+    fn a_configured_font_is_the_first_proportional_face() {
+        let fonts = definitions_with(Some(INKNUT_LATIN));
+        let family = &fonts.families[&FontFamily::Proportional];
+
+        assert_eq!(family[..3], [CUSTOM, LATIN, LATIN_EXT]);
+        assert!(fonts.font_data.contains_key(CUSTOM));
+    }
+
+    /// A configured face's sizes come from its loaded glyphs. Using
+    /// Inknut as the file makes the answer checkable against its
+    /// measured constants.
+    #[test]
+    fn a_configured_faces_metrics_are_measured() {
+        let metrics = with_fonts(definitions_with(Some(INKNUT_LATIN)), |ctx| {
+            measurements(ctx)
+        });
+
+        for (got, want) in [
+            (metrics.sample, INKNUT.sample),
+            (metrics.row, INKNUT.row),
+            (metrics.cap, INKNUT.cap),
+            (metrics.ascent, INKNUT.ascent),
+            (metrics.digit, INKNUT.digit),
+        ] {
+            assert!((got / want - 1.0).abs() < 0.02, "{metrics:?}");
+        }
     }
 
     /// A chat line's letters all come from Inknut, the latin file or the
