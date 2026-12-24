@@ -273,7 +273,7 @@ pub const PHRASES: [Phrase; 19] = [
 /// Gmtx string: string `index` of [`TABLE`]; past the table the
 /// engine's empty string. The base
 /// game's table has 388 strings, the expansion's 442.
-fn gmtx<'a>(text: &Text<'a>, index: usize) -> Cow<'a, str> {
+fn gmtx<'a>(text: &'a Text<'_>, index: usize) -> Cow<'a, str> {
     text.at(TABLE, index).unwrap_or_default()
 }
 

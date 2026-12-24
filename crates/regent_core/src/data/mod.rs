@@ -70,6 +70,7 @@ pub mod fourcc;
 pub mod gpltype;
 pub mod guid;
 pub mod imag;
+pub mod localization;
 pub mod payload;
 pub mod qdd;
 pub mod rgs;

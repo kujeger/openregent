@@ -718,7 +718,11 @@ pub fn spell_title(catalogue: &Catalogue<'_>, code: FourCc) -> Option<String> {
 /// [`super::title`]); a mod's title may be a text id. Anything else,
 /// none.
 #[must_use]
-pub fn item_name<'a>(catalogue: &Catalogue<'_>, text: &Text<'a>, key: i32) -> Option<Cow<'a, str>> {
+pub fn item_name<'a>(
+    catalogue: &Catalogue<'_>,
+    text: &'a Text<'_>,
+    key: i32,
+) -> Option<Cow<'a, str>> {
     let [a, b, c, n] = key.to_le_bytes();
     let titled = || {
         let unit = Unit::descriptor(catalogue, FourCc::from_word(key.cast_unsigned()))?.ok()?;
