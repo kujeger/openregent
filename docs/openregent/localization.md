@@ -116,6 +116,13 @@ The menu's font measurement, wrapping and drawing pass consult this map before
 handling an entire string. A missing key falls through unchanged. It applies
 only to whole strings, so names, values and formatting stay untouched.
 
+The Book of Lore uses the same dictionary for its tabs, headings, stat names
+and lock hints. Its generated strings (`{seen} OF {total} DISCOVERED`, the
+`Unlock: … kills` line and the seen/slain/destroyed counter) keep placeholders
+in the source key and substitute the values after translation. Lore entry
+titles also come through `UNTN`; the supplemental table covers expansion
+monsters and the named quest variants as well as buildings.
+
 Quest backgrounds and goals are not in the `STRT` tables either: they come
 from `<Long>` and `<Short>` of each quest's `.mqxml` definition. The optional
 `openregent.cam/quests.toml` overrides them by quest code, before the list,

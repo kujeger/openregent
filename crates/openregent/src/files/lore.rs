@@ -9,6 +9,7 @@ use regent_core::content::dataset::{self, Bytecode, Datasets};
 use regent_core::content::quest;
 use regent_core::data::desc::{self, CharacterFlag, UnitKind, User};
 use regent_core::data::fourcc::FourCc;
+use regent_core::data::localization::ui_text;
 use regent_core::data::{cam, payload, smnu};
 use regent_core::sim::world::build::TAXED;
 use regent_core::view::menu::quest_map::Progress;
@@ -52,13 +53,16 @@ const QUEST_TAUGHT: [(FourCc, FourCc); 19] = [
 
 /// The line under a locked section.
 pub(crate) fn unlock_text(code: FourCc, kills: u32, needed: u32) -> String {
-    let also = if QUEST_TAUGHT.iter().any(|&(entry, _)| entry == code) {
-        ", or win its quest"
+    let template = if QUEST_TAUGHT.iter().any(|&(entry, _)| entry == code) {
+        "Unlock: {kills}/{needed} kills, or win its quest"
     } else {
-        ""
+        "Unlock: {kills}/{needed} kills"
     };
 
-    format!("Unlock: {kills}/{needed} kills{also}")
+    ui_text(template)
+        .unwrap_or(template)
+        .replace("{kills}", &kills.to_string())
+        .replace("{needed}", &needed.to_string())
 }
 
 /// Whether the profile won the quest that reveals `code`.
@@ -143,7 +147,9 @@ const WRATH_BIRTH: &[(FourCc, &str, BirthChange)] = &[
 
 /// Keep the shipped name; label its quest-only lookalike.
 pub(crate) fn subtitle(code: FourCc) -> Option<&'static str> {
-    WRATH_VARIANTS.contains(&code).then_some("Wrath of Krolm")
+    WRATH_VARIANTS
+        .contains(&code)
+        .then(|| ui_text("Wrath of Krolm").unwrap_or("Wrath of Krolm"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -799,22 +805,24 @@ impl Income {
 ///  owned                       Destroyed: 0 · Owned
 /// ```
 pub(crate) fn counter(kind: UnitKind, mark: LoreMark) -> String {
-    let verb = if kind == UnitKind::Building {
-        "Destroyed"
+    let template = if kind == UnitKind::Building {
+        match (mark.owned, mark.kills) {
+            (false, 0) => "Seen",
+            (false, _) => "Destroyed: {kills}",
+            (true, _) => "Destroyed: {kills} · Owned",
+        }
     } else {
-        "Slain"
+        match (mark.owned, mark.kills) {
+            (false, 0) => "Seen",
+            (false, _) => "Slain: {kills}",
+            (true, _) => "Slain: {kills} · Owned",
+        }
     };
 
-    match (mark.owned, mark.kills) {
-        (false, 0) => SEEN.to_owned(),
-        (false, kills) => format!("{verb}: {kills}"),
-        (true, kills) => format!("{verb}: {kills}{OWNED}"),
-    }
+    ui_text(template)
+        .unwrap_or(template)
+        .replace("{kills}", &mark.kills.to_string())
 }
-
-/// [`counter`]'s words.
-const SEEN: &str = "Seen";
-const OWNED: &str = " · Owned";
 
 fn building_stats(b: desc::Building<'_>) -> Vec<(&'static str, i64)> {
     let fields = [

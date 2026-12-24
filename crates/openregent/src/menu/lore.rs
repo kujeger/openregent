@@ -24,6 +24,7 @@
 
 use bevy_egui::egui::{self, Color32, Painter, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use regent_core::data::fourcc::FourCc;
+use regent_core::data::localization::ui_text;
 use regent_core::view::menu::scores::id;
 use regent_core::view::menu::{SMALL_FONT, ShownControl, State, Tick, hotkey};
 use regent_draw::art as service;
@@ -273,7 +274,11 @@ pub(crate) fn page(
 
     // The discovered count in ERASE SCORES' place, its button not drawn.
     if let Some(c) = layout.control(id::ERASE) {
-        let said = format!("{seen} OF {} DISCOVERED", entries.len());
+        let template = "{seen} OF {total} DISCOVERED";
+        let said = ui_text(template)
+            .unwrap_or(template)
+            .replace("{seen}", &seen.to_string())
+            .replace("{total}", &entries.len().to_string());
 
         canvas.label(c, &said, PALE);
     }
@@ -474,19 +479,26 @@ fn line(
     (pen, width): (Pos2, f32),
     parts: &[(Color32, String)],
 ) {
+    let joined: String = parts.iter().map(|(_, s)| s.as_str()).collect();
+    let (whole, parts) = if let Some(translated) = ui_text(&joined) {
+        let colour = parts.first().map_or(PALE, |(colour, _)| *colour);
+
+        (translated.to_owned(), vec![(colour, translated.to_owned())])
+    } else {
+        (joined, parts.to_vec())
+    };
     let ctx = canvas.ui.ctx();
     let scale = canvas.fit.scale;
     let measure = |s: &str| font.width(ctx, scale, s);
-    let whole: String = parts.iter().map(|(_, s)| s.as_str()).collect();
 
     if measure(&whole) <= width {
-        font.draw(painter, canvas.fit, pen, parts);
+        font.draw(painter, canvas.fit, pen, &parts);
     } else {
         font.draw(
             painter,
             canvas.fit,
             pen,
-            &font::ellipsised(parts, width, &measure),
+            &font::ellipsised(&parts, width, &measure),
         );
     }
 }
@@ -669,6 +681,17 @@ impl Sheet<'_> {
 
     /// `parts` on a line from `x`, in `font` of `em`.
     fn put(&mut self, x: f32, (font, em): (Font, f32), parts: Vec<(Color32, String)>) {
+        let parts = parts
+            .into_iter()
+            .map(|(colour, text)| {
+                let text = match ui_text(&text) {
+                    Some(translated) => translated.to_owned(),
+                    None => text,
+                };
+
+                (colour, text)
+            })
+            .collect();
         let pen = pos2(x, self.y + ASCENT_EM * em);
 
         self.tops.push(self.y);
@@ -679,6 +702,7 @@ impl Sheet<'_> {
     /// out over its lines (`font::balanced`); a blank line a part of one.
     fn paragraphs(&mut self, text: &str, colour: Color32) {
         let (ctx, scale, body) = (self.ctx, self.scale, self.body);
+        let text = ui_text(text).unwrap_or(text);
 
         for source in font::painted(text, colour) {
             let plain: String = source.iter().map(|(ch, _)| ch).collect();
