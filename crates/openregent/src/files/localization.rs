@@ -91,9 +91,7 @@ pub fn load_at(path: &Path) -> Result<Option<Choice>, String> {
         Some(Value::String(value)) if !value.is_empty() => Some(config::expanded(base, value)),
         None | Some(Value::String(_)) => None,
         Some(other) => {
-            return Err(shown(format!(
-                "[{SECTION}] font = {other} is not a path"
-            )));
+            return Err(shown(format!("[{SECTION}] font = {other} is not a path")));
         }
     };
 

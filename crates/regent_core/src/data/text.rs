@@ -933,7 +933,10 @@ mod tests {
         let text = Text {
             tables: BTreeMap::from([
                 (FourCc::new(b"GMTX"), one_string(0, "English")),
-                (FourCc::new(b"QUES"), one_string(u32::from_le_bytes(*b"QU06"), "English")),
+                (
+                    FourCc::new(b"QUES"),
+                    one_string(u32::from_le_bytes(*b"QU06"), "English"),
+                ),
             ]),
             locale: Some(Arc::new(locale)),
             ..Text::default()

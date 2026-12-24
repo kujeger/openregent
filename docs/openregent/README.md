@@ -6,6 +6,7 @@ The reimplementation: its crates, front end and departures from the original.
 |---|---|
 | [viewer.md](viewer.md) | The resolution layer, `regent_viewer` (the art browser) |
 | [game.md](game.md) | The game: start options, menus, the game loop, text, the selection panel |
+| [localization.md](localization.md) | External UTF-8 text, a configured font, and Chinese wrapping |
 | [saves.md](saves.md) | openregent's own save format |
 | [multiplayer.md](multiplayer.md) | LAN play: lockstep, discovery |
 | [determinism.md](determinism.md) | Play as a function of setup, seed and input |
@@ -51,4 +52,3 @@ The library's layers, lowest first; each uses only those below it:
 ```
 
 Per crate, and the test tiers: [crates/README.md](../../crates/README.md).
-

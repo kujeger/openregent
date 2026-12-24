@@ -1,0 +1,100 @@
+# External text, fonts and Chinese wrapping
+
+OpenRegent can read its displayed text and a replacement font from outside the
+game install. This is an optional departure from the original data: without a
+`[localization]` section, the built-in tables and Inknut Antiqua are used as
+before.
+
+## Configuration
+
+The section is in the user's `config.toml`:
+
+```toml
+[localization]
+language = "zh_CN"
+directory = "D:/openregent/locales/zh_CN"
+font = "D:/openregent/fonts/NotoSansSC-Regular.ttf"
+```
+
+- `language` is the locale id, as `zh_CN`.
+- `directory` is the directory of UTF-8 translation tables. It may be relative
+  to the config file, absolute, or start with `~/`. Omitted, it is
+  `locales/<language>` beside the config file.
+- `font` is an optional TTF/OTF file. It is relative to the config file,
+  absolute, or starts with `~/`.
+- An absent section or an empty `language` disables the external text. A
+  selected directory or font that will not read is an error, not silently
+  ignored.
+
+The choice is read once at startup. Changes apply after starting OpenRegent
+again.
+
+## Text files
+
+Each `.toml` file directly inside `directory` is one `STRT` table. Its file stem
+is the table's four characters: `GMTX.toml`, `QUES.toml`, `UNTN.toml`. The
+top-level keys are the game's indices or keys, and the values are the replacement
+strings. Files are read in name order; a later value replaces an earlier one.
+
+```toml
+# GMTX.toml — numeric indices
+5 = " (%d of %d hp, %d 金币)"
+10 = "已征募：%s"
+23 = "去掉该旗帜吗？\n(你不能收回你的金币)"
+
+# QUES.toml — four-character keys
+QU06 = "清算之日"
+```
+
+- A key of decimal digits is an index, as used by `GMTX`, `AITX`, `QITM` and the
+  name tables.
+- A four-character ASCII key is a keyed entry, as used by `QUES`, `HPTX`, `UNTN`
+  and `ACTN`.
+- Values are standard TOML strings, UTF-8 encoded. Use `\n`, `\r`, `\t`,
+  `\u0001` and TOML multiline strings where the text needs them. Colour markup
+  (`\u0001RRGGBB`, XML colour tags) and `%s` / `%d` conversions are kept exactly
+  as they are in the string.
+- Other files in the directory (fonts, READMEs, etc.) are ignored.
+- A missing entry falls back to the game's own text. A malformed file, a
+  non-string value, or a key that is neither decimal nor four ASCII characters
+  refuses that locale with an error naming the file.
+
+The external entry is looked up **before** the game's table, for both ordinal
+lookups (`at`, `gmtx`, `activity`, `item`) and keyed lookups (`keyed`, `quest`,
+`scenario`, `event`, and the rest). The original `STRT` tables and their CP1250
+bytes are untouched. XML text overrides stay behind the external entry and
+remain the fallback for tables the external directory does not name.
+
+The directory is read once at startup into a map. Lookups borrow the loaded
+string (`Cow::Borrowed`) instead of formatting or allocating; the common case is
+one hash lookup for each displayed string.
+
+## Font
+
+When `font` is set, its first proportional face precedes the two built-in Inknut
+Latin subsets, which still stand behind it for glyphs the chosen font lacks;
+egui's fonts remain the final fallback. The font file is read once and inserted
+into egui's font definitions once.
+
+The configured face's size, line share, capital height, ascent and digit height
+are measured from its loaded glyphs, instead of using Inknut's constants. This
+keeps the existing half-point sizing and vertical placement calibrated for the
+chosen face.
+
+## Chinese wrapping
+
+Chinese has no spaces between words. The shared wrapper therefore treats each
+CJK character — Han, kana, Hangul and Chinese/fullwidth punctuation — as its own
+word, so a line may break between any two. A contiguous run of non-CJK
+characters remains a word, as it was for Latin text. Explicit spaces and
+indentation are preserved; a too-long word still stands alone.
+
+The game's message box uses the same rule when it decides that the next word
+would not fit its row. Its per-character advance for a non-ASCII character is
+measured from the loaded font rather than approximated by the widest ASCII
+glyph. This is display code only: the simulation, saves and network protocol do
+not change.
+
+The shared `wrap` function, the message box's tests and the real font-backed
+layout remain the guards for this behaviour. There is no language-specific
+dictionary segmentation or Chinese grammar in the text layer.

@@ -74,16 +74,15 @@ impl Locale {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| format!("{}: the table id is not UTF-8", path.display()))?;
-            let table = FourCc::new(
-                &stem
-                    .as_bytes()
-                    .try_into()
-                    .map_err(|_| format!("{}: the table id is not four ASCII bytes", path.display()))?,
-            );
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let table = FourCc::new(&stem.as_bytes().try_into().map_err(|_| {
+                format!("{}: the table id is not four ASCII bytes", path.display())
+            })?);
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 
-            locale.add_file(table, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+            locale
+                .add_file(table, &text)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
         }
 
         Ok(locale)
@@ -102,11 +101,11 @@ impl Locale {
         for (key, value) in values {
             let entry = match key.parse::<usize>() {
                 Ok(index) => Entry::Index(index),
-                Err(_) if key.len() == 4 && key.is_ascii() => {
-                    Entry::Key(FourCc::new(key.as_bytes().try_into().map_err(|_| {
-                        format!("entry key {key:?} is not four bytes")
-                    })?))
-                }
+                Err(_) if key.len() == 4 && key.is_ascii() => Entry::Key(FourCc::new(
+                    key.as_bytes()
+                        .try_into()
+                        .map_err(|_| format!("entry key {key:?} is not four bytes"))?,
+                )),
                 Err(_) => {
                     return Err(format!(
                         "entry key {key:?} is neither a decimal index nor four ASCII characters"
@@ -175,10 +174,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "openregent-locale-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("openregent-locale-{name}-{}", std::process::id()));
 
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch directory");
@@ -193,20 +190,13 @@ mod tests {
             "5 = \" (%d of %d hp, %d 金币)\\n\"\n10 = \"已征募：%s\"\n",
         )
         .expect("a table");
-        std::fs::write(dir.join("QUES.toml"), "QU06 = \"清算之日\"\n")
-            .expect("another table");
+        std::fs::write(dir.join("QUES.toml"), "QU06 = \"清算之日\"\n").expect("another table");
 
         let locale = Locale::read_dir(&dir).expect("a locale");
 
-        assert_eq!(
-            locale.index(b"GMTX", 5),
-            Some(" (%d of %d hp, %d 金币)\n")
-        );
+        assert_eq!(locale.index(b"GMTX", 5), Some(" (%d of %d hp, %d 金币)\n"));
         assert_eq!(locale.index(b"GMTX", 10), Some("已征募：%s"));
-        assert_eq!(
-            locale.key(b"QUES", FourCc::new(b"QU06")),
-            Some("清算之日")
-        );
+        assert_eq!(locale.key(b"QUES", FourCc::new(b"QU06")), Some("清算之日"));
         assert_eq!(locale.index(b"GMTX", 11), None);
         assert_eq!(locale.key(b"QUES", FourCc::new(b"QU07")), None);
         assert_eq!(locale.len(), 3);
@@ -222,16 +212,10 @@ mod tests {
             .add_file(FourCc::new(b"GMTX"), "0 = \"first\"\n")
             .expect("a first value");
         locale
-            .add_file(
-                FourCc::new(b"GMTX"),
-                "0 = \"\\u0001FFDDAA彩色\\n第二行\"\n",
-            )
+            .add_file(FourCc::new(b"GMTX"), "0 = \"\\u0001FFDDAA彩色\\n第二行\"\n")
             .expect("a replacement");
 
-        assert_eq!(
-            locale.index(b"GMTX", 0),
-            Some("\u{1}FFDDAA彩色\n第二行")
-        );
+        assert_eq!(locale.index(b"GMTX", 0), Some("\u{1}FFDDAA彩色\n第二行"));
     }
 
     #[test]

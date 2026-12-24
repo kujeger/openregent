@@ -373,10 +373,12 @@ pub fn line(
         let width = placed.width as i32;
         let board =
             board.get_or_insert_with(|| InfoBox::new(width, *widest, rules::SCROLL_MS, now));
+        #[allow(clippy::cast_possible_truncation, reason = "a glyph's width, points")]
         let advance = |c: char| {
             let at = (c as usize).checked_sub(*MEASURED.start() as usize);
 
-            at.and_then(|i| advances.get(i).copied()).unwrap_or(*widest)
+            at.and_then(|i| advances.get(i).copied())
+                .unwrap_or_else(|| ctx.fonts_mut(|f| f.glyph_width(&font, c).ceil() as i32))
         };
 
         board.resize(width, *widest);

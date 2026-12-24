@@ -165,9 +165,10 @@ fn definitions_with(custom: Option<&[u8]>) -> FontDefinitions {
     let mut family = vec![LATIN.to_owned(), LATIN_EXT.to_owned()];
 
     if let Some(bytes) = custom {
-        fonts
-            .font_data
-            .insert(CUSTOM.to_owned(), Arc::new(FontData::from_owned(bytes.to_vec())));
+        fonts.font_data.insert(
+            CUSTOM.to_owned(),
+            Arc::new(FontData::from_owned(bytes.to_vec())),
+        );
         family.insert(0, CUSTOM.to_owned());
     }
 
@@ -262,7 +263,7 @@ fn follow(mut contexts: EguiContexts) -> Result {
         ctx.set_fonts(definitions());
     } else if LOADED_METRICS.get().is_none() {
         let measured = if CUSTOM_FONT.get().is_some() {
-            measurements(&ctx)
+            measurements(ctx)
         } else {
             INKNUT
         };

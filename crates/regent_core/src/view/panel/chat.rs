@@ -31,7 +31,7 @@ use crate::data::catalogue::Catalogue;
 use crate::data::desc;
 use crate::data::fourcc::FourCc;
 use crate::data::payload::{Palette, Rgb};
-use crate::data::text::{GMTX, Text, printf, untagged};
+use crate::data::text::{GMTX, Text, is_cjk, printf, untagged};
 use crate::sim::world::{
     self,
     chat::{self, RECRUITED, RESEARCH_COMPLETE, RESEARCHED_FORMAT, Said, Who},
@@ -337,17 +337,30 @@ impl InfoBox {
     }
 
     /// Infobox wraps: whether the word from the queue's front on will
-    /// not fit the row.
+    /// not fit the row. A CJK character is a word of its own.
     fn wraps(&self, advance: &dyn Fn(char) -> i32) -> bool {
         let columns = usize::try_from(self.width / COLUMN_PX).unwrap_or(0);
-        let word = self
-            .queue
-            .iter()
-            .map(|((c, _), _)| *c)
-            .take_while(|c| *c != ' ' && *c != LINE_FEED);
-        let (wide, count) = word.fold((self.x, self.rows[self.row].len()), |(x, n), c| {
-            (x + advance(c), n + 1)
-        });
+        let (mut wide, mut count) = (self.x, self.rows[self.row].len());
+        let mut first = true;
+
+        for ((c, _), _) in &self.queue {
+            if *c == ' ' || *c == LINE_FEED {
+                break;
+            }
+
+            if is_cjk(*c) {
+                if first {
+                    wide += advance(*c);
+                    count += 1;
+                }
+
+                break;
+            }
+
+            wide += advance(*c);
+            count += 1;
+            first = false;
+        }
 
         wide > self.width || count > columns
     }
@@ -427,6 +440,23 @@ mod tests {
         board.step(1000, &|_| 6);
 
         assert_eq!(shown(&board), ["", "aaaa ", "bbbb", ""]);
+    }
+
+    /// A CJK character is a word: a run without spaces wraps two
+    /// characters to a row instead of pushing every character down a row.
+    #[test]
+    fn cjk_characters_wrap_without_spaces() {
+        let mut board = InfoBox::new(24, 10, SCROLL_MS, 0);
+
+        board.post("中文测试中文测试", GREEN, 0);
+        board.step(200, &|_| 10);
+
+        let rows = shown(&board);
+        assert!(rows.iter().any(|row| row == "中文"), "{rows:?}");
+        assert!(
+            rows.iter().all(|row| row != "中" && row != "文"),
+            "{rows:?}"
+        );
     }
 
     /// Each row knows its post, a wrapped line's both rows, as rows
