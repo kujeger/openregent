@@ -500,6 +500,7 @@ pub fn hot(
     key: Option<i32>,
     (colour, hot): (Color32, Color32),
 ) -> Vec<(Color32, String)> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     let at = key
         .and_then(|k| menu::hotkey_letter(text, k))
         .filter(|&at| text.is_char_boundary(at + 1));
