@@ -181,6 +181,7 @@ impl Font {
     /// markup, not drawn, left out.
     #[must_use]
     pub fn width(self, ctx: &egui::Context, scale: f32, text: &str) -> f32 {
+        let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
         let id = self.id(scale);
         let drawn: String = regent_core::data::text::spans(text)
             .map(|s| s.text)
@@ -321,6 +322,7 @@ fn edge(catalogue: &Catalogue<'_>, at: Located) -> Option<f32> {
 /// characters. A word wider than `width` stands alone.
 #[must_use]
 pub fn wrap(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     line_breaks(text)
         .split('\n')
         .flat_map(|paragraph| {
@@ -559,6 +561,7 @@ pub fn recoloured(
 /// (the sign's `AITX`), LF or CR LF (`text::unescaped`).
 #[must_use]
 pub fn painted(text: &str, start: Color32) -> Vec<Vec<(char, Color32)>> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     let normalized = line_breaks(text);
     let cells: Vec<(char, Color32)> = spans(&normalized, start)
         .into_iter()
@@ -576,6 +579,7 @@ pub fn painted(text: &str, start: Color32) -> Vec<Vec<(char, Color32)>> {
 /// text before any takes `start`. Empty runs dropped.
 #[must_use]
 pub fn spans(text: &str, start: Color32) -> Vec<(Color32, String)> {
+    let text = regent_core::data::localization::ui_text(text).unwrap_or(text);
     regent_core::data::text::spans(text)
         .filter(|s| !s.text.is_empty())
         .map(|s| {

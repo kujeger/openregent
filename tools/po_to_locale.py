@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Turn gettext PO catalogs into OpenRegent's external UTF-8 text tables.
 
-    python tools/po_to_locale.py <out> <po-dir> [<po-dir> ...]
+    python tools/po_to_locale.py <out> <cam-po-dir> [<cam-po-dir> ...]
 
-Every `<table>.po` becomes `<out>/<table>.toml`. A `msgctxt` is the table's
-decimal index or four-character key, often stored as a decimal `u32`; its
-`msgstr` is the replacement text. A `msgctxt` whose little-endian bytes are
-four printable ASCII characters becomes that key (`QU06`), while a numeric
-index stays decimal.
-Later source directories replace values from earlier ones, for example base
-text followed by the expansion's text.
+Each source directory is named after its CAM (`textdata.cam`, `mx_textdata.cam`).
+Its `<table>.po` files become `<out>/<cam>/<table>.toml`. A `msgctxt` is the
+table's decimal index or four-character key, often stored as a decimal `u32`;
+its `msgstr` is the replacement text. A `msgctxt` whose little-endian bytes
+are four printable ASCII characters becomes that key (`QU06`), while a
+numeric index stays decimal.
+OpenRegent reads base CAM folders before `mx_` folders, so keeping each PO
+catalog in its own CAM folder preserves the base/expansion overlay order.
 
 An untranslated entry (`msgstr == msgid`) is left out so the game's own text
 is the fallback. An explicitly empty translation is kept: the completed
@@ -115,50 +116,57 @@ def main(argv: list[str]) -> int:
 
     out = pathlib.Path(argv[1])
     sources = [pathlib.Path(arg) for arg in argv[2:]]
-    tables: dict[str, dict[str, str]] = {}
+    written = values = 0
 
     for source in sources:
+        if not source.is_dir():
+            raise ValueError(f"{source}: not a PO directory")
+        if not source.name.endswith(".cam"):
+            raise ValueError(f"{source}: source directory is not named for a .cam archive")
+
+        cam_out = out / source.name
+        cam_out.mkdir(parents=True, exist_ok=True)
+
         for path in sorted(source.glob("*.po")):
             table = path.stem
             if len(table) != 4 or not table.isascii():
                 raise ValueError(f"{path}: table name is not four ASCII characters")
 
-            entries = read_po(path)
-            target = tables.setdefault(table, {})
-            for context, text in entries.items():
+            entries = {}
+            for context, text in read_po(path).items():
                 key = external_key(context)
                 if not key_valid(key):
                     raise ValueError(f"{path}: bad msgctxt {context!r}")
-                target[key] = text
+                entries[key] = text
 
-    out.mkdir(parents=True, exist_ok=True)
-    written = values = 0
+            lines = [
+                f"# {table} — UTF-8 text for OpenRegent's external localization.\n",
+                "# Generated from gettext PO catalogs; keys are STRT indices or ids.\n",
+            ]
 
-    for table, entries in sorted(tables.items()):
-        lines = [
-            f"# {table} — UTF-8 text for OpenRegent's external localization.\n",
-            "# Generated from gettext PO catalogs; keys are STRT indices or ids.\n",
-        ]
+            numeric = sorted(
+                (int(key), key) for key in entries if key.isascii() and key.isdigit()
+            )
+            named = sorted(
+                key for key in entries if not (key.isascii() and key.isdigit())
+            )
 
-        numeric = sorted(
-            (int(key), key) for key in entries if key.isascii() and key.isdigit()
-        )
-        named = sorted(key for key in entries if not (key.isascii() and key.isdigit()))
+            for _, key in numeric:
+                lines.append(f"{toml_string(key)} = {toml_string(entries[key])}\n")
 
-        for _, key in numeric:
-            lines.append(f"{toml_string(key)} = {toml_string(entries[key])}\n")
+            if numeric and named:
+                lines.append("\n")
 
-        if numeric and named:
-            lines.append("\n")
+            for key in named:
+                lines.append(f"{toml_string(key)} = {toml_string(entries[key])}\n")
 
-        for key in named:
-            lines.append(f"{toml_string(key)} = {toml_string(entries[key])}\n")
+            (cam_out / f"{table}.toml").write_text(
+                "".join(lines), encoding="utf-8", newline="\n"
+            )
+            written += 1
+            values += len(entries)
 
-        (out / f"{table}.toml").write_text("".join(lines), encoding="utf-8", newline="\n")
-        written += 1
-        values += len(entries)
-
-    print(f"wrote {written} tables ({values} values) to {out}")
+    print(f"wrote {written} tables ({values} values) in CAM folders under {out}")
     return 0
 
 
