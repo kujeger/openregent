@@ -35,7 +35,8 @@ The directory has one folder per archive, named as the game's file:
 `textdata.cam/`, `gpltext.cam/`, `mx_textdata.cam/`, `mx_gpltext.cam/` and
 `mx_rgstext.cam/`. Text tables embedded only in the `Data/UIData_*.dat` archive
 go in `UIData_1920_1200.dat/`. OpenRegent's own display strings go in
-`openregent.cam/ui.toml`.
+`openregent.cam/ui.toml`, and quest briefing translations in
+`openregent.cam/quests.toml`.
 
 Each other `.toml` file is one `STRT` table, its stem the table's four
 characters: `GMTX.toml`, `QUES.toml`, `UNTN.toml`. The top-level keys are the
@@ -71,9 +72,11 @@ QU06 = "清算之日"
 
 The external entry is looked up **before** the game's table, for both ordinal
 lookups (`at`, `gmtx`, `activity`, `item`) and keyed lookups (`keyed`, `quest`,
-`scenario`, `event`, and the rest). The original `STRT` tables and their CP1250
-bytes are untouched. XML text overrides stay behind the external entry and
-remain the fallback for tables the external directory does not name.
+`scenario`, `event`, and the rest). A stored `Ref` read through `get` uses the
+same ordinal lookup, so the coffer lines and other indexed controls follow the
+external text too. The original `STRT` tables and their CP1250 bytes are
+untouched. XML text overrides stay behind the external entry and remain the
+fallback for tables the external directory does not name.
 
 The directory is read once at startup into a map. Lookups borrow the loaded
 string (`Cow::Borrowed`) instead of formatting or allocating; the common case is
@@ -87,6 +90,12 @@ directly. The external locale's `UNTN` and `ACTN` entries now replace those
 names wherever they are shown, without changing the internal `HEAD` name that
 scripts and mods use. With no external entry, the descriptor title stays as it
 was.
+
+The base `UNTN` table has no entries for expansion units. Their names are in
+the translated dialog tables (`MX00`, `MX02`, `MX04`, `MX06`, `MX08`, `MX22`
+for the buildable kinds); `mx_textdata.cam/UNTN.toml` supplies those names and
+the level naming convention (`2级…`, `3级…`) for the whole expansion building
+set without changing the descriptor lookup.
 
 The text tables embedded in `Data/UIData_1920_1200.dat` (`APd9`, `APda`, `APdb`
 and `APdc`) are another source the original PO catalog misses. They are read by
@@ -106,6 +115,21 @@ translation:
 The menu's font measurement, wrapping and drawing pass consult this map before
 handling an entire string. A missing key falls through unchanged. It applies
 only to whole strings, so names, values and formatting stay untouched.
+
+Quest backgrounds and goals are not in the `STRT` tables either: they come
+from `<Long>` and `<Short>` of each quest's `.mqxml` definition. The optional
+`openregent.cam/quests.toml` overrides them by quest code, before the list,
+briefing pages and pause menu receive the quest:
+
+```toml
+"QU01.short" = "建造一座竞技场即可赢得本任务。"
+"QU01.long" = "不要绝望，陛下。…"
+```
+
+`short` is the briefing's goals text (the definition's `<Short>` and the goals
+box on the summary page); `long` is its background text. A key without an
+override keeps the definition's original text. The source `.mqxml` files are
+untouched.
 
 ### Converting gettext PO catalogs
 
