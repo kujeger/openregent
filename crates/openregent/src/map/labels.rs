@@ -242,7 +242,7 @@ pub(crate) fn text(corpus: &Corpus, source: &LabelText) -> String {
                     .and_then(Result::ok)
                     .map(|unit| {
                         let own = portrait::own_name(&corpus.catalogue, &corpus.text, who);
-                        let title = unit.desc.head.title();
+                        let title = portrait::unit_title(&corpus.text, &unit.desc);
 
                         label::name(Body::of(&unit), Some(&own), &title, *level)
                     })

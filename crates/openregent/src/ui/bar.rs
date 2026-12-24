@@ -158,7 +158,7 @@ pub fn bar(
                 game.world,
                 (agent, game.local),
             ),
-            Tipped::Message(_) => regent_core::view::panel::tip::message_flag(catalogue),
+            Tipped::Message(_) => regent_core::view::panel::tip::message_flag(catalogue, text),
             Tipped::Nothing => None,
         };
 

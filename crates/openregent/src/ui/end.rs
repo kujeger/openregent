@@ -205,7 +205,7 @@ fn scored(
         let unit = Unit::find(&corpus.catalogue, code).and_then(Result::ok);
         let class = unit
             .as_ref()
-            .map_or_else(|| code.to_string(), |u| u.desc.head.title().into_owned());
+            .map_or_else(|| code.to_string(), |u| portrait::unit_title(text, &u.desc));
         let who = portrait::who(world, id, code);
 
         (

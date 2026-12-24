@@ -353,7 +353,14 @@ impl Catalogue {
             }
         }
 
-        let default_help = help_panel.and_then(|index| help_strings.as_ref()?.get(index)?.clone());
+        let locale = regent_core::data::localization::active();
+        let default_help = help_panel.and_then(|index| {
+            locale
+                .as_deref()
+                .and_then(|locale| locale.index(b"AP95", index))
+                .map(str::to_owned)
+                .or_else(|| help_strings.as_ref()?.get(index)?.clone())
+        });
 
         programs.retain(|path| used.insert(path.clone()));
         for path in &programs {
@@ -366,8 +373,21 @@ impl Catalogue {
                 .into_iter()
                 .filter_map(|(code, (mut entry, topic, image, name))| {
                     image.filter(|id| images.contains(id))?;
+                    if let Some(title) = locale
+                        .as_deref()
+                        .and_then(|locale| locale.key(b"UNTN", code))
+                    {
+                        entry.title = title.to_owned();
+                    }
+
                     entry.help = topic
-                        .and_then(|id| help.get(&id).cloned())
+                        .and_then(|id| {
+                            locale
+                                .as_deref()
+                                .and_then(|locale| locale.key(b"HPTX", id))
+                                .map(str::to_owned)
+                                .or_else(|| help.get(&id).cloned())
+                        })
                         .or_else(|| default_help.clone());
 
                     // A building's attack is in its `.dat` instance, not its descriptor.

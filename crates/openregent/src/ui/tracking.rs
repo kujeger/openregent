@@ -444,7 +444,9 @@ pub fn caption(
                     regent_core::view::panel::portrait::listed_name(catalogue, &corpus.text, &who)
                 })
         }),
-        Follows::On(Target::Message(_)) => regent_core::view::panel::tip::message_flag(catalogue),
+        Follows::On(Target::Message(_)) => {
+            regent_core::view::panel::tip::message_flag(catalogue, &corpus.text)
+        }
         Follows::Nothing | Follows::Stopped => None,
     };
 

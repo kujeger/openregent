@@ -1033,7 +1033,10 @@ fn bounty(
             lead: None,
             text: Unit::find(catalogue, *code)
                 .and_then(Result::ok)
-                .map_or_else(|| code.to_string(), |u| u.desc.head.title().into_owned()),
+                .map_or_else(
+                    || code.to_string(),
+                    |u| portrait::unit_title(&game.corpus.text, &u.desc),
+                ),
             tip: None,
             able: Able::Enabled,
         })
@@ -1690,7 +1693,7 @@ fn spells(
         .map(|&code| Row {
             icon: Some(Pic::of(book, i32::from(icons::spell_icon(code)))),
             lead: None,
-            text: details::spell_title(&game.corpus.catalogue, code)
+            text: details::spell_title(&game.corpus.catalogue, &game.corpus.text, code)
                 .unwrap_or_else(|| code.to_string()),
             tip: None,
             able: Able::Enabled,
