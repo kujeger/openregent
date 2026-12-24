@@ -69,6 +69,22 @@ The directory is read once at startup into a map. Lookups borrow the loaded
 string (`Cow::Borrowed`) instead of formatting or allocating; the common case is
 one hash lookup for each displayed string.
 
+### Converting gettext PO catalogs
+
+[`tools/po_to_locale.py`](../../tools/po_to_locale.py) converts `.po` files into
+this directory format:
+
+```sh
+python tools/po_to_locale.py <out> <base-po-dir> <expansion-po-dir>...
+```
+
+Each `<table>.po` becomes `<table>.toml`. A PO `msgctxt` that is a decimal
+`u32` holding four printable ASCII bytes, as old export tools wrote for keyed
+tables, becomes that four-character key (`QU06`); a numeric index stays
+decimal. Later source directories replace values from earlier ones. Untranslated
+entries are left out so the game's own text remains the fallback; an explicitly
+empty `msgstr` is kept.
+
 ## Font
 
 When `font` is set, its first proportional face precedes the two built-in Inknut
