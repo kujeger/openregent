@@ -54,7 +54,7 @@ its type's default; --headless counts them.";
 #[derive(Parser, Clone)]
 #[command(name = "openregent", version, about, after_help = AFTER_HELP, max_term_width = 100)]
 pub(crate) struct Cli {
-    /// Print the licences of the fonts built in, and exit
+    /// Print the licences of the fonts and Real-ESRGAN, and exit
     #[arg(long, exclusive = true)]
     pub(crate) licences: bool,
     #[command(flatten)]
@@ -218,6 +218,9 @@ pub(crate) struct Mode {
     /// With --screenshot: `[enhancements] ui_upscale` for the capture
     #[arg(long, value_enum, requires = "screenshot")]
     pub(crate) ui_upscale: Option<config::Upscale>,
+    /// Texture set for this run, or Original
+    #[arg(long)]
+    pub(crate) texture_set: Option<String>,
     /// With --screenshot: `[enhancements] view_upscale` for the capture
     #[arg(long, value_enum, requires = "screenshot")]
     pub(crate) view_upscale: Option<config::ViewUpscale>,

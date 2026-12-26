@@ -20,8 +20,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use regent_core::data::imag::Blit;
 use regent_core::data::payload::Palette;
-use regent_core::view::raster::shade;
-use regent_core::view::{Backdrop, Colour, Sheet, Sprite as Frame};
+use regent_core::view::{Backdrop, Sheet, Sprite as Frame};
 
 use crate::soft;
 
@@ -42,19 +41,10 @@ pub fn image(frame: &Frame, under: Backdrop, blit: Blit) -> Option<Image> {
 /// `None` for a direct-colour frame; on the map only the Fairgrounds' ruin
 /// (`a_units_frames_are_indexed_bar_the_fairgrounds_ruin`), which is flattened.
 ///
-/// Holes become [`shade::TRANSPARENT`] (255), which the blitter never draws.
+/// Holes become `TRANSPARENT` (255), which the blitter never draws.
 /// Returns the palette too.
 pub fn indices(frame: &Frame) -> Option<(Image, &Palette)> {
-    let Colour::Indexed { indices, palette } = &frame.colour else {
-        return None;
-    };
-
-    let data: Vec<u8> = indices
-        .iter()
-        .zip(&frame.covered)
-        .map(|(index, covered)| if *covered { *index } else { shade::TRANSPARENT })
-        .collect();
-
+    let (data, palette) = regent_textures::indices(frame)?;
     let image = plain(
         u32::from(frame.width),
         u32::from(frame.height),

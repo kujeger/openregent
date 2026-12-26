@@ -1,0 +1,29 @@
+[package]
+name = "preprocess-textures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "regent_textures"
+
+[[bin]]
+name = "preprocess-textures"
+path = "src/main.rs"
+required-features = ["clap"]
+
+[features]
+default = ["clap"]
+clap = ["dep:clap", "dep:dirs"]
+
+[dependencies]
+regent_core = { path = "../regent_core" }
+png.workspace = true
+serde.workspace = true
+toml = "1.2.0"
+dirs = { version = "7", optional = true }
+clap = { workspace = true, features = ["help", "usage", "error-context"], optional = true }
+
+[lints]
+workspace = true

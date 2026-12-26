@@ -44,7 +44,7 @@ use bevy::tasks::{ComputeTaskPool, Task, TaskPool};
 use regent_core::content::imagery::{self, FrameSource};
 use regent_core::data::catalogue::Catalogue;
 use regent_core::data::fourcc::FourCc;
-use regent_core::data::imag::{Blit, SetKind, set_number};
+use regent_core::data::imag::{Blit, set_number};
 use regent_core::data::payload::Palette;
 use regent_core::data::tile::Mode;
 use regent_core::view::pack::{self, Packed, Rect};
@@ -53,6 +53,7 @@ use regent_core::view::raster::shade::TRANSPARENT;
 use regent_core::view::{Ink, PaletteSource, Sprite as Frame};
 
 use super::cel::{Cel, Colours, Palettes, Picture, Store};
+use crate::art::texture_sets::TextureSet;
 use crate::data::Corpus;
 use crate::material::{self, Band, Body};
 use crate::smooth::Sampling;
@@ -127,6 +128,9 @@ pub enum Need {
 pub struct Page {
     pub indices: Handle<Image>,
     pub feet: Handle<Image>,
+    size: (u32, u32),
+    requested: bool,
+    detail: Option<Handle<Image>>,
 }
 
 /// Where a frame is on its sheet.
@@ -227,6 +231,124 @@ impl Job {
     }
 }
 
+/// A page's RGB companion is requested with its first drawn frame, not
+/// with speculative preloads (which include every possible animation of
+/// every unit a building might produce). The original is drawable while
+/// cached textures load. Keep these tasks with the source across shelving.
+#[derive(Default)]
+pub(crate) struct Details {
+    pub textures: Option<TextureSet>,
+    pub pending: Vec<(FourCc, usize, Task<Option<Image>>)>,
+}
+
+impl Details {
+    pub fn request(&mut self, corpus: &Corpus, sheet: &mut Sheet, tile: Tile) {
+        let Some(textures) = &self.textures else {
+            return;
+        };
+        let Some(frame) = sheet.frames.get(&tile) else {
+            return;
+        };
+        let at = frame.page;
+        let page = &mut sheet.pages[at];
+        if page.requested {
+            return;
+        }
+        page.requested = true;
+        let (w, h) = page.size;
+        let limit = detail_limit(Some(textures));
+        if w > limit || h > limit {
+            return;
+        }
+        let mut tiles = Vec::new();
+        for (&tile, frame) in &sheet.frames {
+            if frame.page == at
+                && let Some(look) = sheet.looks.get(&tile)
+                && blend::alphas(look.mode, look.level, &look.palette).is_none()
+            {
+                tiles.push((tile, frame.rect));
+            }
+        }
+        if tiles.is_empty() {
+            return;
+        }
+        let catalogue = corpus.catalogue.clone();
+        let textures = textures.clone();
+        let task = bevy::tasks::AsyncComputeTaskPool::get()
+            .spawn(async move { detail(&textures, &catalogue, &tiles, (w, h)) });
+        self.pending.push((sheet.record, at, task));
+    }
+
+    pub fn land(
+        &mut self,
+        sheets: &mut HashMap<FourCc, Option<Sheet>>,
+        images: &mut Assets<Image>,
+        bodies: &mut Assets<Body>,
+    ) {
+        self.pending.retain_mut(|(record, at, task)| {
+            let Some(image) = bevy::tasks::futures::check_ready(task) else {
+                return true;
+            };
+            if let Some(image) = image
+                && let Some(Some(sheet)) = sheets.get_mut(record)
+            {
+                let detail = images.add(image);
+                sheet.pages[*at].detail = Some(detail.clone());
+                for ((page, (_, pass, _)), handle) in &sheet.bodies {
+                    if page == at
+                        && *pass == material::Pass::Solid
+                        && let Some(mut body) = bodies.get_mut(handle)
+                    {
+                        body.detail = Some(detail.clone());
+                    }
+                }
+            }
+            false
+        });
+    }
+}
+
+/// Re-read only the requested frames: index pages are GPU-only by then.
+/// Never run a convolution across two frames of an atlas.
+fn detail(
+    textures: &TextureSet,
+    catalogue: &Catalogue<'_>,
+    tiles: &[(Tile, Rect)],
+    (w, h): (u32, u32),
+) -> Option<Image> {
+    let scale = u32::try_from(textures.scale()).unwrap();
+    let (w, h) = (w * scale, h * scale);
+    let mut pixels = None;
+    for &((archive, index), r) in tiles {
+        if let Some(Ok(frame)) = Frame::at(catalogue, archive, index)
+            && let Some((image, palette)) = texture::indices(&frame)
+            && let Some(colours) =
+                textures.sprite(image.data.as_deref().unwrap(), r.w as usize, palette)
+        {
+            let rect = Rect {
+                x: r.x * scale,
+                y: r.y * scale,
+                w: r.w * scale,
+                h: r.h * scale,
+            };
+            blit(
+                pixels.get_or_insert_with(|| vec![[0; 4]; w as usize * h as usize]),
+                w,
+                rect,
+                &colours,
+            );
+        }
+    }
+    let mut out = image(
+        (w, h),
+        pixels?.into_flattened(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    out.sampler = ImageSampler::linear();
+    Some(out)
+}
+
 /// A job on the compute pool, counted in [`RUNNING`] while it lives:
 /// dropped, its task is cancelled.
 struct Running {
@@ -303,7 +425,7 @@ impl Jobs {
 
     /// The jobs finished, taken, with why each was asked; queued ones
     /// started in their place, the drawn's first.
-    pub fn landed(&mut self) -> Vec<(FourCc, u16, Laid, Need)> {
+    pub fn landed(&mut self, textures: Option<&TextureSet>) -> Vec<(FourCc, u16, Laid, Need)> {
         let mut landed = Vec::new();
 
         self.running.retain_mut(
@@ -326,7 +448,8 @@ impl Jobs {
             };
             let pool = ComputeTaskPool::get_or_init(TaskPool::default);
             let (record, set) = (job.record, job.set);
-            let task = pool.spawn(async move { laid(&job.catalogue, job.tiles) });
+            let limit = detail_limit(textures);
+            let task = pool.spawn(async move { laid(&job.catalogue, job.tiles, limit) });
 
             RUNNING.fetch_add(1, Ordering::Relaxed);
             self.running.push(Running {
@@ -343,12 +466,7 @@ impl Jobs {
 
 /// Whether a set is drawn on the map: not a panel's, the minimap's or
 /// the ground's.
-pub(crate) const fn world(kind: SetKind) -> bool {
-    !matches!(
-        kind,
-        SetKind::Interface | SetKind::Minimap | SetKind::MapTexture { .. } | SetKind::UnitTexture
-    )
-}
+pub(crate) use regent_textures::world;
 
 /// Whether `frame` draws a shadow band: an opaque frame with a pixel the
 /// world blit shades (`cel::picture`).
@@ -523,15 +641,24 @@ fn page(decoded: &[Decoded], (members, packed): &(Vec<usize>, Packed)) -> (Image
     )
 }
 
+/// Keep the detail texture within 8192 pixels on each axis.
+fn detail_limit(textures: Option<&TextureSet>) -> u32 {
+    if textures.is_some_and(|m| m.scale() == 4) {
+        SIDE / 2
+    } else {
+        SIDE
+    }
+}
+
 /// `tiles`' pages, made from `catalogue`: decoded once, packed, built.
 /// On the main thread or the compute pool alike.
-fn laid(catalogue: &Catalogue<'_>, tiles: BTreeSet<Tile>) -> Laid {
+fn laid(catalogue: &Catalogue<'_>, tiles: BTreeSet<Tile>, limit: u32) -> Laid {
     let decoded: Vec<Decoded> = tiles
         .into_iter()
         .filter_map(|t| decode(catalogue, t))
         .collect();
     let sizes: Vec<(u32, u32)> = decoded.iter().map(|d| (d.width, d.height)).collect();
-    let pages = paged(&sizes, SIDE)
+    let pages = paged(&sizes, limit)
         .iter()
         .map(|members| {
             let (indices, feet) = page(&decoded, members);
@@ -635,6 +762,9 @@ impl Sheet {
             let at = self.pages.len();
 
             self.pages.push(Page {
+                size: (indices.width(), indices.height()),
+                requested: false,
+                detail: None,
                 indices: images.add(indices),
                 feet: feet.map_or_default(|f| images.add(f)),
             });
@@ -823,6 +953,7 @@ impl Sheet {
             .or_insert_with(|| {
                 store.bodies.add(Body {
                     indices: page.indices.clone(),
+                    detail: page.detail.clone(),
                     palette,
                     pass: material::Pass::Solid,
                     sway: Sway::Still,
@@ -1079,7 +1210,7 @@ mod tests {
             match sheet.cel(corpus, store, palettes, key, &mut jobs) {
                 Paged::Ready(cel) => break cel,
                 Paged::Pending => {
-                    for (_, set, laid, _) in jobs.landed() {
+                    for (_, set, laid, _) in jobs.landed(None) {
                         let _ = sheet.put(set, laid, store.images);
                     }
 
@@ -1177,7 +1308,7 @@ mod tests {
                 break cel;
             }
 
-            for (_, set, laid, _) in jobs.landed() {
+            for (_, set, laid, _) in jobs.landed(None) {
                 let _ = sheet.put(set, laid, store.images);
             }
 

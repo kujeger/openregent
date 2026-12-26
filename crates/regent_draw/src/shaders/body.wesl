@@ -23,6 +23,9 @@ import regent_draw::shaders::smooth::{blend, mixed};
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> wind: Gust;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var table: texture_2d<u32>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var detail: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var detail_sampler: sampler;
+
 // `regent_draw::instance::WIDTH`: rows a texture row of `table`.
 const ROWS_ACROSS: u32 = 1024u;
 
@@ -182,6 +185,20 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 @else {
+    // A solid body's optional enhanced texture page has 2x or 4x the index
+    // resolution. Keep the original coverage test above, including the
+    // shadow band. Clamp to this frame's centres, never its neighbours.
+    let dimensions = textureDimensions(detail);
+    if dimensions.x > 1u {
+        let scale = vec2<f32>(dimensions) / vec2<f32>(textureDimensions(indices));
+        let extent = vec2<f32>(size) * scale;
+        let local = clamp(mesh.uv * extent, vec2<f32>(0.5), extent - 0.5);
+        let uv = (vec2<f32>(mesh.frame.xy) * scale + local) / vec2<f32>(dimensions);
+        let enhanced = textureSampleLevel(detail, detail_sampler, uv, 0.0);
+        if enhanced.a > 0.0 {
+            return vec4<f32>(enhanced.rgb, 1.0);
+        }
+    }
     // Opaque, and the alpha matters: it is the channel soft shadows write
     // their coverage into, so anything drawn sets it: none.
     return vec4<f32>(shown.rgb, 1.0);

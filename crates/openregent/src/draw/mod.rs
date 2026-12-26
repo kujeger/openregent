@@ -166,7 +166,6 @@ fn menus(
         .cached(art_cache())
         .overridden(art_overrides());
     let sprites = Sprites::pinned(menu.sources());
-
     menu.insert(app.world_mut());
     app.add_plugins((crate::menu::Plugin, crate::video::Plugin))
         .insert_resource(art)
@@ -277,6 +276,39 @@ fn defaults(
     }
 }
 
+#[derive(Resource)]
+struct ActiveTextures(art::texture_sets::TextureSet);
+
+// Switch before restoring any art from the previous map. Pinned sources
+// keep their archive identity but must request fresh sprite sheets.
+fn select_textures(world: &mut World) {
+    let next = world
+        .get_resource::<Settings>()
+        .and_then(|settings| settings.enhancements.texture_set.selected())
+        .and_then(|name| art::texture_sets::TextureSet::named(&art_cache()?, name));
+    if world
+        .get_resource::<ActiveTextures>()
+        .map(|active| &active.0)
+        == next.as_ref()
+    {
+        return;
+    }
+    if let Some(mut shelf) = world.get_resource_mut::<Shelf>() {
+        shelf.clear_textures();
+    }
+    if let Some(mut sprites) = world.get_resource_mut::<Sprites>() {
+        sprites.set_textures(
+            next.clone()
+                .filter(art::texture_sets::TextureSet::has_sprites),
+        );
+    }
+    if let Some(textures) = next {
+        world.insert_resource(ActiveTextures(textures));
+    } else {
+        world.remove_resource::<ActiveTextures>();
+    }
+}
+
 /// Put a made game in `world`: what the game's systems read of it. Its
 /// systems run once the state is [`Screen::Playing`].
 ///
@@ -299,10 +331,14 @@ pub fn install(world: &mut World, made: Made) -> Result<(), String> {
         world.insert_resource(lore);
     }
     let paths = corpus.paths().to_vec();
+    select_textures(world);
     let ground = world
         .get_resource_mut::<Shelf>()
         .and_then(|mut shelf| shelf.take(&paths))
-        .unwrap_or_else(|| terrain::TileArt::open(&corpus));
+        .unwrap_or_else(|| {
+            terrain::TileArt::open(&corpus)
+                .enhanced(world.get_resource::<ActiveTextures>().map(|t| t.0.clone()))
+        });
     // The world's map, drawn once: the world redraws it (`ground`).
     let art = art.unwrap_or_else(|| regent_core::sim::mapgen::custom::Art::of(&corpus.catalogue));
     let (source, laid) =
@@ -424,7 +460,7 @@ fn plugin(app: &mut App) {
 
 /// The art service's disk cache ([`ART_CACHE`]); `None` with no cache
 /// directory. Tests' beside the test binary, not the user's.
-fn art_cache() -> Option<PathBuf> {
+pub(crate) fn art_cache() -> Option<PathBuf> {
     if cfg!(test) {
         std::env::current_exe()
             .ok()
@@ -577,9 +613,15 @@ fn upscaling(
     settings: Res<Settings>,
     screen: Option<Res<State<Screen>>>,
     mut mode: ResMut<ViewUpscale>,
+    textures: Option<Res<ActiveTextures>>,
 ) {
     let wanted = if crate::menu::in_game(screen) {
-        settings.enhancements.view_upscale
+        // The art-grid route discards the extra texels before zooming.
+        match (settings.enhancements.view_upscale, textures.is_some()) {
+            (ViewUpscale::Sharp, true) => ViewUpscale::SharpSprite,
+            (ViewUpscale::Fsr, true) => ViewUpscale::FsrSprite,
+            (mode, _) => mode,
+        }
     } else {
         ViewUpscale::Nearest
     };

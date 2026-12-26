@@ -310,6 +310,11 @@ pub(super) fn art(
             .cell(region.from.x + dx, region.from.y + dy)
             .and_then(|cell| tileset.picture(cell))
             .and_then(|source| {
+                if size > usize::from(CELL.0)
+                    && let Some(tile) = ground.detail(&source)
+                {
+                    return Some(tile);
+                }
                 ground
                     .tile_rgba(&source)
                     .map(|(f, rgba)| (f.width, f.height, rgba))
@@ -351,7 +356,7 @@ fn put(
     let (width, height) = (usize::from(width), usize::from(height));
     let stride = sheet.width * CHANNELS;
 
-    if size == usize::from(CELL.0) {
+    if size == usize::from(CELL.0) || size == width && size == height {
         let (cols, rows) = (width.min(size), height.min(size));
 
         for row in 0..rows {

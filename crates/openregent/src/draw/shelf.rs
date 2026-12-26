@@ -47,6 +47,13 @@ impl Shelved for regent_draw::art::world::Entries {}
 pub struct Shelf(HashMap<Vec<PathBuf>, HashMap<TypeId, Box<dyn Any + Send + Sync>>>);
 
 impl Shelf {
+    pub(super) fn clear_textures(&mut self) {
+        for entries in self.0.values_mut() {
+            entries.remove(&TypeId::of::<regent_draw::terrain::TileArt>());
+            entries.remove(&TypeId::of::<regent_draw::art::world::Entries>());
+        }
+    }
+
     /// The `T` the dataset on `paths` left, if any.
     pub fn take<T: Shelved>(&mut self, paths: &[PathBuf]) -> Option<T> {
         self.0

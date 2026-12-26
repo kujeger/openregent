@@ -49,6 +49,10 @@ pub struct Body {
     pub indices: Handle<Image>,
     #[texture(1)]
     pub palette: Handle<Image>,
+    /// Optional enhanced RGB texture. None binds Bevy's 1x1 white image.
+    #[texture(4)]
+    #[sampler(5)]
+    pub detail: Option<Handle<Image>>,
     pub pass: Pass,
     /// A tree's, bending in the wind ([`crate::wind`]).
     pub sway: Sway,
@@ -69,6 +73,7 @@ impl Default for Body {
         Body {
             indices: Handle::default(),
             palette: Handle::default(),
+            detail: None,
             pass: Pass::Solid,
             sway: Sway::Still,
             gust: Gust::STILL,

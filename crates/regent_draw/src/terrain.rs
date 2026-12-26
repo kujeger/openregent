@@ -24,6 +24,8 @@ pub const CELL: (u16, u16) = (TILE, TILE);
 )]
 const TILE: u16 = TILE_PIXELS as u16;
 
+type CachedTiles = Vec<OnceLock<Option<Vec<u8>>>>;
+
 /// The tileset, decoded once: its tiles' art. Not
 /// [`regent_core::content::terrain::ground::Ground`], one terrain class per vertex.
 #[derive(Resource)]
@@ -37,6 +39,9 @@ pub struct TileArt {
     /// compose asks: the ground composes the same few tiles over and
     /// over.
     colours: Vec<OnceLock<Vec<u8>>>,
+    /// A separate plane: the low-res floor and the viewer still use
+    /// the original bytes. Only detailed patches load cached tiles.
+    detail: Option<(crate::art::texture_sets::TextureSet, CachedTiles)>,
 }
 
 impl TileArt {
@@ -78,7 +83,43 @@ impl TileArt {
             classes,
             tiles,
             colours,
+            detail: None,
         }
+    }
+
+    #[must_use]
+    pub fn enhanced(mut self, textures: Option<crate::art::texture_sets::TextureSet>) -> Self {
+        self.detail = textures
+            .filter(crate::art::texture_sets::TextureSet::has_terrain)
+            .map(|textures| {
+                (
+                    textures,
+                    self.tiles.iter().map(|_| OnceLock::new()).collect(),
+                )
+            });
+        self
+    }
+
+    pub(crate) fn detail_scale(&self) -> u32 {
+        self.detail
+            .as_ref()
+            .map_or(1, |(textures, _)| u32::try_from(textures.scale()).unwrap())
+    }
+
+    /// A detailed cell, enlarged only once even across simultaneous patch jobs.
+    pub(crate) fn detail(&self, frame: &FrameSource) -> Option<(u16, u16, &[u8])> {
+        let (textures, tiles) = self.detail.as_ref()?;
+        let FrameSource::Tile { index, .. } = frame else {
+            return None;
+        };
+        let (tile, rgba) = self.tile_rgba(frame)?;
+        if (tile.width, tile.height) != CELL {
+            return None;
+        }
+        let result = tiles[*index].get_or_init(|| textures.ground(rgba, usize::from(tile.width)));
+        let result = result.as_deref()?;
+        let scale = u16::try_from(textures.scale()).unwrap();
+        Some((tile.width * scale, tile.height * scale, result))
     }
 
     pub const fn ready(&self) -> bool {

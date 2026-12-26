@@ -326,7 +326,21 @@ pub(super) fn keep(
         patches.clear(commands);
         maps.rise()
     };
-    let want = wanted(view, projection, side, rise);
+    let mut want = wanted(view, projection, side, rise);
+    // More texels per cell, not a larger mesh or more cells. Retain the
+    // existing bounds on texture memory for far views.
+    let scale = ground.detail_scale();
+    if scale > 1
+        && want.resolution == u32::from(crate::terrain::CELL.0)
+        && want.span().max_element() * want.resolution * 2 <= super::project::SHEET_MAX
+    {
+        want.resolution *=
+            if want.span().max_element() * want.resolution * scale <= super::project::SHEET_MAX {
+                scale
+            } else {
+                2
+            };
+    }
     let zoomed = patches.shown != Some(want.resolution);
 
     if zoomed {

@@ -10,6 +10,7 @@ description = "Draws Majesty's ground, sprites and interface pictures with Bevy"
 
 # Bevy's features: see the workspace manifest.
 [dependencies]
+regent_textures = { package = "preprocess-textures", path = "../preprocess-textures", default-features = false }
 bevy = { workspace = true }
 bevy_egui = { workspace = true }
 # egui's pixels as bytes (`art::disk`); already under bevy_egui.

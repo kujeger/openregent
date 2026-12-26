@@ -46,6 +46,62 @@ const OPTIONAL: &str = "\
 # majesty_hd = \"/path/to/Majesty HD\"\n\
 # mods = [\"/path/to/mods\"]\n\n";
 
+/// The menu and the renderer share the same list until the next launch.
+pub fn texture_sets() -> &'static [&'static str] {
+    use std::sync::LazyLock;
+    static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+        crate::draw::art_cache().map_or_else(Vec::new, |cache| {
+            regent_draw::art::texture_sets::names(&cache)
+        })
+    });
+    static LABELS: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        std::iter::once("Original")
+            .chain(NAMES.iter().map(String::as_str))
+            .collect()
+    });
+    &LABELS
+}
+
+/// Persist the alias, never its position in a changing directory.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TextureSet(pub(crate) String);
+
+impl Default for TextureSet {
+    fn default() -> Self {
+        Self("Original".to_owned())
+    }
+}
+
+impl TextureSet {
+    fn index(&self, names: &[&str]) -> usize {
+        names
+            .iter()
+            .position(|name| *name == self.0)
+            .unwrap_or_default()
+    }
+
+    pub fn selected(&self) -> Option<&'static str> {
+        let names = texture_sets();
+        let index = self.index(names);
+        (index != 0).then(|| names[index])
+    }
+}
+
+impl Setting for TextureSet {
+    fn now(&self) -> super::setting::Now {
+        let names = texture_sets();
+        super::setting::Now::Choice(self.index(names), names)
+    }
+    fn set(&mut self, now: &super::setting::Now, _: Option<&std::ops::RangeInclusive<f64>>) {
+        if let super::setting::Now::Choice(at, _) = now
+            && let Some(name) = texture_sets().get(*at)
+        {
+            (*name).clone_into(&mut self.0);
+        }
+    }
+}
+
 /// Every setting.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Sections)]
 pub struct Settings {
@@ -442,6 +498,13 @@ pub struct Enhancements {
     )]
     pub view_upscale: ViewUpscale,
     #[setting(
+        name = "Texture set",
+        about = "Choose Original or a prepared texture set. Applies when you start a map or load a save.",
+        group = Display,
+        kept
+    )]
+    pub texture_set: TextureSet,
+    #[setting(
         name = "Video upscaling",
         about = "How videos are enlarged: smooth filtering, or AMD FSR for sharper edges.",
         group = Display,
@@ -771,6 +834,15 @@ fn lenient(text: &str) -> Result<Settings, String> {
     let mut settings = Settings::default();
 
     settings.visit_mut(&mut Load(&file));
+    if let Some(section) = file.get("enhancements")
+        && let Some(enabled) = section.get("enhanced_textures").and_then(Value::as_bool)
+    {
+        if !enabled {
+            settings.enhancements.texture_set = TextureSet::default();
+        } else if section.get("texture_set").is_none() {
+            settings.enhancements.texture_set = TextureSet("enhanced".into());
+        }
+    }
     Ok(settings)
 }
 
@@ -819,6 +891,13 @@ fn write(path: &Path, settings: &Settings) -> Result<(), String> {
 /// replaced whole.
 fn merged(old: &str, settings: &Settings) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = old.parse().unwrap_or_default();
+    if let Some(section) = doc
+        .get_mut("enhancements")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        && section.remove("enhanced_textures").is_some()
+    {
+        section.remove("texture_set");
+    }
     let now = Written::of(settings)?;
     let was = Written::of(&lenient(old).unwrap_or_default())?;
 
@@ -1173,6 +1252,36 @@ mod tests {
     }
 
     #[test]
+    fn texture_alias_round_trips_and_survives_presets() {
+        let settings = lenient("[enhancements]\ntexture_set = 'terrain only'\n").unwrap();
+        let selection = &settings.enhancements.texture_set;
+        assert_eq!(selection.index(&["enhanced", "terrain only"]), 1);
+        assert_eq!(selection.index(&["enhanced"]), 0);
+        assert_eq!(
+            &settings.enhancements.picked(Preset::Classic).texture_set,
+            selection
+        );
+        let text = merged("", &settings).unwrap();
+        assert_eq!(&lenient(&text).unwrap().enhancements.texture_set, selection);
+    }
+
+    #[test]
+    fn textures_default_to_original() {
+        assert_eq!(
+            Settings::default().enhancements.texture_set.selected(),
+            None
+        );
+        let old = "[enhancements]\nenhanced_textures = false\ntexture_set = 'woodland'\n";
+        let settings = lenient(old).unwrap();
+        assert_eq!(settings.enhancements.texture_set, TextureSet::default());
+        assert!(
+            !merged(old, &settings)
+                .unwrap()
+                .contains("enhanced_textures")
+        );
+    }
+
+    #[test]
     fn the_view_upscale_is_sharp_by_default_and_read() {
         let settings = lenient("[enhancements]\nview_upscale = \"fsr\"\n").expect("parses");
 
@@ -1461,6 +1570,7 @@ mod tests {
         );
         assert_eq!(e.ui_upscale, Upscale::None);
         assert_eq!(e.view_upscale, ViewUpscale::Nearest);
+        assert_eq!(e.texture_set, TextureSet::default());
         assert_eq!(e.video_upscale, VideoUpscale::Linear);
         assert_eq!(e.shadows, Shadows::Blend);
         assert_eq!(e.rings, Rings::Art);

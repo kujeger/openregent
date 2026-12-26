@@ -10,6 +10,48 @@ use bevy::render::view::NoIndirectDrawing;
 
 use crate::data::{ZOOM_MAX, ZOOM_MIN};
 
+/// Metal skips drawable acquisition for hidden windows. Bevy requires a
+/// window view even to copy a screenshot into its readback buffer. Give
+/// it an offscreen attachment instead, never a surface to present.
+#[cfg(target_os = "macos")]
+#[allow(clippy::needless_pass_by_value, reason = "Bevy system")]
+pub fn prepare_offscreen_window(
+    mut windows: Query<&mut bevy::render::view::ExtractedWindow>,
+    device: Res<bevy::render::renderer::RenderDevice>,
+    mut cache: ResMut<bevy::render::texture::TextureCache>,
+) {
+    use bevy::render::render_resource::{
+        Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    };
+
+    for mut window in &mut windows {
+        if window.swap_chain_texture_view.is_some() {
+            continue;
+        }
+        let format = TextureFormat::Bgra8UnormSrgb;
+        let texture = cache.get(
+            &device,
+            TextureDescriptor {
+                label: Some("hidden screenshot window"),
+                size: Extent3d {
+                    width: window.physical_width,
+                    height: window.physical_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            },
+        );
+        window.swap_chain_texture_view = Some(texture.default_view);
+        window.swap_chain_texture_format = Some(format);
+        window.swap_chain_texture_view_format = Some(format);
+    }
+}
+
 /// The picture: where it is, and how magnified.
 ///
 /// `rect`: the picture area in logical points, written by the panel pass;

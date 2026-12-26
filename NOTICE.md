@@ -31,9 +31,9 @@ the changes.
 | Path | Origin | Licence |
 |---|---|---|
 | `crates/openregent/assets/fonts/inknut-antiqua/` | Inknut Antiqua, © 2014 Claus Eggers Sørensen | SIL Open Font License 1.1, in its `LICENSE` |
+| `tools/preprocess_textures.py` | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), © 2021 Xintao Wang. Model weights downloaded separately. | BSD 3-Clause, in `crates/regent_draw/data/realesrgan/LICENSE` |
 
-`openregent --licences` prints the font's copyright and licence, as the
-OFL asks of each copy.
+`openregent --licences` prints both copyright notices and licences.
 
 ## Contributions
 

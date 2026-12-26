@@ -37,6 +37,7 @@ smooth_position = true
 show_wizards_guild_spell_range = true
 ui_upscale = "xbrz"
 view_upscale = "sharp"
+texture_set = "Original"
 video_upscale = "fsr"
 shadows = "soft"
 message_links = true

@@ -63,7 +63,11 @@ fn main() -> ExitCode {
     let cli = hosted(cli, &matches);
 
     if cli.licences {
-        print!("{}", ui::typeface::LICENCES);
+        print!(
+            "{}\nReal-ESRGAN (offline texture preprocessing)\n{}",
+            ui::typeface::LICENCES,
+            regent_draw::art::texture_sets::REALESRGAN_LICENSE
+        );
         return ExitCode::SUCCESS;
     }
 
@@ -318,6 +322,9 @@ fn menus(
         None => files::config::load()?,
     };
 
+    if let Some(name) = &cli.mode.texture_set {
+        settings.enhancements.texture_set = files::config::TextureSet(name.clone());
+    }
     settings.enhancements.ui_upscale = cli
         .mode
         .ui_upscale

@@ -1504,6 +1504,7 @@ mod tests {
                 "key enhancements.shadows",
                 "key enhancements.side_ring",
                 "key enhancements.smooth_position",
+                "key enhancements.texture_set",
                 "key enhancements.video_upscale",
                 "heading game",
                 "key enhancements.speed_keys",
@@ -1524,7 +1525,7 @@ mod tests {
     }
 
     /// Each key, its hint and its choices.
-    const HINTS: [(&str, &str, &str); 31] = [
+    const HINTS: [(&str, &str, &str); 32] = [
         (
             "game.autosave",
             "Default: Every 5 days",
@@ -1577,6 +1578,7 @@ mod tests {
             "Default: On",
             "",
         ),
+        ("enhancements.texture_set", "Default: Original", "Original"),
         (
             "ui.names",
             "Default: All units",

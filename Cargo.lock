@@ -5785,6 +5785,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
+name = "preprocess-textures"
+version = "0.8.0"
+dependencies = [
+ "clap",
+ "dirs",
+ "png",
+ "regent_core",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6076,6 +6088,7 @@ dependencies = [
  "clap",
  "lz4_flex",
  "png",
+ "preprocess-textures",
  "regent_core",
  "regent_corpus",
  "serde",

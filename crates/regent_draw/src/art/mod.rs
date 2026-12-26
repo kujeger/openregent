@@ -15,7 +15,7 @@
 //!
 //! [`ui`]: the menus' and panels' pictures as egui textures; see its
 //! docs. [`world`]: the game view's sprites and the interface pictures
-//! drawn as Bevy images, unscaled. Each keeps its pictures by
+//! drawn as Bevy images. Optional world detail: [`texture_sets`]. Each keeps its pictures by
 //! [`ArtSource`]: ids repeat across archives (base and expansion `AP29`
 //! differ). A game's source is shelved with its dataset ([`Split`]),
 //! the menus' stay ([`Shelving::Pinned`]).
@@ -34,6 +34,7 @@ pub mod scale;
 pub mod shrink;
 pub mod side;
 pub mod stack;
+pub use regent_textures as texture_sets;
 pub mod ui;
 pub mod world;
 

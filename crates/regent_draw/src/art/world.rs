@@ -20,7 +20,7 @@
 //! palette looked up on the GPU (`crate::material`): one index
 //! texture a tile, one palette texture a palette (`map::cel::Colours`),
 //! shared by every piece, scatter and ring drawing them. A variant
-//! swaps the palette alone. Nothing is scaled (`docs/openregent/enhancements.md`).
+//! swaps the palette alone. A prepared texture set can supply a second, RGB page for the original solid pass.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,7 +29,7 @@ use bevy::prelude::*;
 
 use crate::data::Corpus;
 use crate::map::cel::{Cel, Drawing, Owner, Paint, Palettes, Store};
-use crate::map::sheet::{Jobs, Need, Paged, Sheet, world as world_set};
+use crate::map::sheet::{Details, Jobs, Need, Paged, Sheet, world as world_set};
 use crate::material::{Body, Pass};
 use crate::plain::Plain;
 use crate::{soft, texture};
@@ -101,6 +101,7 @@ struct Held {
     cursors: HashMap<(u32, usize), Option<Pointer>>,
     /// Page jobs asked and not yet put on the sheets.
     jobs: Jobs,
+    details: Details,
     /// Each piece [`Sprites::paged`] found pending, and the sheets' sets
     /// it waits on.
     waits: HashMap<Piece, Vec<Owner>>,
@@ -134,6 +135,7 @@ impl Split for Entries {
 #[derive(Resource, Default)]
 pub struct Sprites {
     entries: Entries,
+    textures: Option<super::texture_sets::TextureSet>,
     /// The sources [`Sprites::take`] leaves: the menus'.
     pinned: Pinned,
     /// The unit quad every sprite scales.
@@ -150,6 +152,20 @@ impl Sprites {
             pinned: Pinned::of(sources),
             ..Sprites::default()
         }
+    }
+
+    /// Drop sheets and outstanding page jobs at a map boundary.
+    pub fn set_textures(&mut self, textures: Option<super::texture_sets::TextureSet>) {
+        self.entries = Entries::default();
+        self.textures = textures;
+    }
+
+    fn source(&mut self, source: ArtSource) -> &mut Held {
+        let held = self.entries.held(source);
+        if held.details.textures.is_none() {
+            held.details.textures.clone_from(&self.textures);
+        }
+        held
     }
 
     /// `source`'s sprites moved out, for the next game on its dataset;
@@ -196,11 +212,12 @@ impl Sprites {
             cels,
             sheets,
             palettes,
+            details,
             pieces,
             jobs,
             waits,
             ..
-        } = self.entries.held(corpus.source());
+        } = self.source(corpus.source());
         let pending = |owner: &Owner| {
             sheets
                 .get(&owner.0)
@@ -213,7 +230,7 @@ impl Sprites {
             let mut store = store(stores, quad);
             let mut asked = Vec::new();
             let mut cel = |s, record: Option<Owner>| {
-                let kept = (&mut *cels, &mut *sheets, &mut *palettes);
+                let kept = (&mut *cels, &mut *sheets, &mut *palettes, &mut *details);
 
                 match cached(kept, corpus, &mut store, (s, record), &mut *jobs) {
                     Paged::Ready(cel) => cel,
@@ -315,9 +332,10 @@ impl Sprites {
 
     /// The page jobs landed put on their sheets, `images` taking their
     /// pages; queued ones started in their place.
-    pub fn land(&mut self, images: &mut Assets<Image>) {
+    fn land(&mut self, images: &mut Assets<Image>, bodies: &mut Assets<Body>) {
         for held in self.entries.0.values_mut() {
-            for (record, set, laid, need) in held.jobs.landed() {
+            held.details.land(&mut held.sheets, images, bodies);
+            for (record, set, laid, need) in held.jobs.landed(held.details.textures.as_ref()) {
                 if let Some(Some(sheet)) = held.sheets.get_mut(&record) {
                     let put = sheet.put(set, laid, images);
                     let count = u32::try_from(put).unwrap_or(u32::MAX);
@@ -372,7 +390,17 @@ impl Sprites {
     /// Page jobs queued or running for `need`, every source's.
     #[must_use]
     pub fn jobs(&self, need: Need) -> usize {
-        self.entries.0.values().map(|held| held.jobs.of(need)).sum()
+        self.entries
+            .0
+            .values()
+            .map(|held| {
+                held.jobs.of(need)
+                    + match need {
+                        Need::Drawn => held.details.pending.len(),
+                        Need::Early => 0,
+                    }
+            })
+            .sum()
     }
 
     /// What `source`'s sprites hold: every piece made and every tile made
@@ -462,12 +490,13 @@ impl Paint for Sprites {
             cels,
             sheets,
             palettes,
+            details,
             jobs,
             ..
-        } = self.entries.held(corpus.source());
+        } = self.source(corpus.source());
 
         cached(
-            (cels, sheets, palettes),
+            (cels, sheets, palettes, details),
             corpus,
             store,
             (source, record),
@@ -482,8 +511,12 @@ impl Paint for Sprites {
     clippy::needless_pass_by_value,
     reason = "a Bevy system takes its parameters by value"
 )]
-pub fn land(mut sprites: ResMut<Sprites>, mut images: ResMut<Assets<Image>>) {
-    sprites.land(&mut images);
+pub fn land(
+    mut sprites: ResMut<Sprites>,
+    mut images: ResMut<Assets<Image>>,
+    mut bodies: ResMut<Assets<Body>>,
+) {
+    sprites.land(&mut images, &mut bodies);
 }
 
 /// `piece`'s layers from `corpus`, each frame's materials from `cel`.
@@ -510,6 +543,7 @@ type Kept<'a> = (
     &'a mut HashMap<(Tile, Option<Owner>), Option<Cel>>,
     &'a mut HashMap<FourCc, Option<Sheet>>,
     &'a mut Palettes,
+    &'a mut Details,
 );
 
 /// The stores a frame's materials are written into, as `map::cel::cel` takes
@@ -529,7 +563,7 @@ fn store<'a>(stores: &'a mut Assets2, quad: Handle<Mesh>) -> Store<'a> {
 /// its pages asked of `jobs`; pending while they are on their way. A
 /// frame on no sheet draws nothing.
 fn cached(
-    (cels, sheets, palettes): Kept,
+    (cels, sheets, palettes, details): Kept,
     corpus: &Corpus,
     store: &mut Store,
     (source, record): (FrameSource, Option<Owner>),
@@ -548,7 +582,13 @@ fn cached(
                 Some((sheet.as_mut()?, set))
             });
             let paged = match sheet {
-                Some((s, set)) => s.cel(corpus, store, palettes, (tile, set), jobs),
+                Some((s, set)) => {
+                    let paged = s.cel(corpus, store, palettes, (tile, set), jobs);
+                    if matches!(paged, Paged::Ready(Some(_))) {
+                        details.request(corpus, s, tile);
+                    }
+                    paged
+                }
                 None => Paged::Ready(None),
             };
 

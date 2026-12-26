@@ -751,6 +751,14 @@ fn pipelines(app: &mut App) -> Prepared {
     )));
 
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        #[cfg(target_os = "macos")]
+        render.add_systems(
+            Render,
+            regent_draw::stage::prepare_offscreen_window
+                .in_set(RenderSystems::PrepareViews)
+                .after(bevy::render::view::prepare_windows)
+                .before(bevy::render::view::prepare_view_attachments),
+        );
         render
             .insert_resource(flag.clone())
             .add_systems(Render, prepared.in_set(RenderSystems::Cleanup));
@@ -774,6 +782,10 @@ fn sized(world: &mut World, size: Size, scale: f32) {
         window.resolution =
             WindowResolution::new(size.width, size.height).with_scale_factor_override(scale);
         window.resizable = false;
+        // tools/shot.sh has no headless Wayland compositor on macOS.
+        if cfg!(target_os = "macos") {
+            window.visible = false;
+        }
     }
 }
 

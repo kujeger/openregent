@@ -19,7 +19,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 bin=$(realpath "$1")
-out=$(realpath "$2")
+out=$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
 shift 2
 
 # .env says where the game files are, filling only what the environment
@@ -41,10 +41,20 @@ home=${SHOT_HOME:-$root/local/shot-scratch}
 mkdir -p "$home"
 export XDG_DATA_HOME=$home/data XDG_CACHE_HOME=$home/cache XDG_CONFIG_HOME=$home/config
 
+# macOS: shot::sized hides the window before winit creates it. dirs
+# reads HOME here, not XDG. Keep the Steam workshop lookup local too.
+if [[ $OSTYPE == darwin* ]]; then
+    export HOME="$home" MAJESTY_WORKSHOP="${MAJESTY_WORKSHOP:-$home/workshop}"
+    exec "$bin" "$@" --screenshot "$out" > "$out.log" 2>&1
+fi
+
 # A dev build links Bevy dynamically: its library is in deps/, or beside
 # the binary (cargo names it by version: hashed there, plain here).
-toolchain=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/lib
-export LD_LIBRARY_PATH=$(dirname "$bin")/deps:$(dirname "$bin"):$toolchain
+toolchain=""
+if command -v rustc >/dev/null; then
+    toolchain=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/lib
+fi
+export LD_LIBRARY_PATH=$(dirname "$bin")/deps:$(dirname "$bin")${toolchain:+:$toolchain}
 
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
 unset DISPLAY
